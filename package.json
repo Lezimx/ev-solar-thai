@@ -1,0 +1,25 @@
+{
+  "name": "ev-solar-thai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "EVSolarThai — เครื่องมือคำนวณ EV vs ICE, ค่าไฟชาร์จ TOU และ Solar + EV ROI (zero-dependency SSG)",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/calc.test.mjs tests/build.test.mjs",
+    "dev": "node serve.mjs",
+    "preview": "node build.mjs && node serve.mjs"
+  },
+  "keywords": [
+    "ev",
+    "solar",
+    "thailand",
+    "tco",
+    "calculator",
+    "ssg"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,41 @@
+{
+  "siteName": "EVSolarThai",
+  "siteUrl": "https://lezimx.github.io/ev-solar-thai",
+  "basePath": "/ev-solar-thai",
+  "siteTagline": "คำนวณต้นทุนรถ EV ค่าไฟโซลาร์ และจุดคุ้มทุนจริงในไทย",
+  "adsenseClient": "",
+  "adsenseSlots": {
+    "inArticle": "",
+    "footer": ""
+  },
+  "ctaLinks": {
+    "evInsurance": {
+      "label": "เทียบประกันรถ EV",
+      "sublabel": "เทียบเบี้ย 5 บริษัท ฟรี ไม่มีค่าใช้จ่าย",
+      "url": "",
+      "badge": "EV ประหยัดได้ถึง 40%",
+      "enabled": true
+    },
+    "carLoan": {
+      "label": "สินเชื่อรถยนต์ EV ดอกเบี้ยต่ำ",
+      "sublabel": "คำนวณค่างวดฟรี อนุมัติไว ผ่อนได้สูงสุด 84 เดือน",
+      "url": "",
+      "badge": "ดอกเบี้ยเริ่ม 2.29%",
+      "enabled": true
+    },
+    "wallboxAffiliate": {
+      "label": "ติดตั้ง Wallbox ที่บ้าน",
+      "sublabel": "ช่างตรวจหน้างาน รับประกัน 2 ปี ชาร์จ 7 kW",
+      "url": "",
+      "badge": "เริ่ม 15,900 บาท",
+      "enabled": true
+    },
+    "solarQuote": {
+      "label": "ขอใบเสนอราคาโซลาร์รูฟ",
+      "sublabel": "เทียบ 3 บริษัทฟรี พร้อมคำนวณคืนทุนจริง",
+      "url": "",
+      "badge": "คืนทุน 5–7 ปี",
+      "enabled": true
+    }
+  }
+}
