@@ -259,6 +259,7 @@ export function createUi(config) {
     scripts = '',
     jsonld = '',
     image = null,
+    robots = 'index,follow,max-image-preview:large',
   }) {
     const canonical = `${SITE_BASE}${path === '/' ? '/' : path}`;
     const ogImage = image ? imageUrl(image.file) : `${SITE_BASE}/assets/og-default.svg`;
@@ -270,7 +271,7 @@ export function createUi(config) {
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(truncate(description))}">
 <link rel="canonical" href="${esc(canonical)}">
-<meta name="robots" content="index,follow,max-image-preview:large">
+<meta name="robots" content="${esc(robots)}">
 ${GOOGLE_VERIFICATION ? `<meta name="google-site-verification" content="${esc(GOOGLE_VERIFICATION)}">\n` : ''}<meta name="theme-color" content="#0F766E">
 <meta name="author" content="${esc(SITE_NAME)}">
 <meta property="og:type" content="website">
@@ -368,7 +369,10 @@ ${body}
       .filter(Boolean)
       .join('\n');
     if (!cards) return '';
-    return `<div class="cta-grid">${cards}</div>`;
+    return `<div class="cta-block">
+      <p class="cta-disclosure">ลิงก์พันธมิตร · ช่องทางเช็กราคาสินค้าที่เกี่ยวข้อง (เราอาจได้รับค่าตอบแทนโดยไม่มีค่าใช้จ่ายเพิ่มสำหรับคุณ)</p>
+      <div class="cta-grid">${cards}</div>
+    </div>`;
   }
 
   /** One tool card: editorial thumbnail (when the route has a shot), title, copy. */

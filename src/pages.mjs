@@ -18,6 +18,7 @@ import {
   FINANCE,
   RESALE,
   LIFESTYLES,
+  isIndexablePair,
 } from './calc.mjs';
 import { esc, THB, km, truncate, jsonLd, createLinker, EDITORIAL_IMAGES } from './ui.mjs';
 import { guideCards, HOME_GUIDE_SLUGS, GUIDE_SLUGS } from './guides.mjs';
@@ -90,12 +91,31 @@ function staticSummary(ctx, ev, ice) {
     </div>`;
 }
 
+function faqBreakEvenAnswer(ev, ice, result) {
+  if (result.breakEven) {
+    return `จุดคุ้มทุนอยู่ที่ ${result.breakEven.label} นับจากวันที่ออกรถที่ ${formatNumber(result.annualKm)} กม./ปี — ตัวเลขนี้คือเดือนที่เงินที่จ่ายออกไปสะสมของทั้งสองคันเท่ากัน หลังจากนั้นส่วนต่างจะเพิ่มขึ้นเรื่อย ๆ`;
+  }
+  if (result.breakEvenReason === 'ev-cheaper-day-0') {
+    return `${ev.name} มีต้นทุนเริ่มต้นต่ำกว่า ${ice.name} ตั้งแต่วันแรก จึงไม่ต้องรอจุดคุ้มทุน และประหยัดต่อเนื่องตั้งแต่เดือนแรกที่ใช้งาน`;
+  }
+  if (result.breakEvenReason === 'never') {
+    return `ที่ ${formatNumber(result.annualKm)} กม./ปี ${ev.name} ยังไม่ถึงจุดคุ้มทุนเมื่อเทียบกับ ${ice.name} เพราะค่าใช้จ่ายต่อปียังไม่ต่ำกว่าพอที่จะชดเชยส่วนต่างราคารถได้`;
+  }
+  return `ที่ ${formatNumber(result.annualKm)} กม./ปี จุดคุ้มทุนของ ${ev.name} ต้องใช้เวลานานกว่า ${result.years} ปี จึงยังไม่คืนทุนภายในกรอบ ${result.years} ปีนี้`;
+}
+
+function faqHeavyBreakEvenClause(ev, ice, heavy) {
+  if (heavy.breakEven) return `และคุ้มทุนใน ${heavy.breakEven.label}`;
+  if (heavy.breakEvenReason === 'ev-cheaper-day-0') return `โดย ${ev.name} ถูกกว่าตั้งแต่วันแรกอยู่แล้ว`;
+  if (heavy.breakEvenReason === 'never') return `แต่ยังไม่ถึงจุดคุ้มทุนเมื่อเทียบกับ ${ice.name}`;
+  return `แต่จุดคุ้มทุนยังต้องใช้เวลานานกว่า ${heavy.years} ปี`;
+}
+
 function faqFor(ev, ice) {
   const base = calcEvVsIce({ ev, ice, annualKm: 15000, years: 10 });
   const heavy = calcEvVsIce({ ev, ice, annualKm: 29200, years: 10 });
   const condo = calcEvVsIce({ ev, ice, annualKm: 15000, years: 10, lifestyle: 'condo' });
   const loan = calcEvVsIce({ ev, ice, annualKm: 15000, years: 10, paymentMode: 'loan' });
-  const be = breakEvenText(base);
   const fuelPrice = FUEL_PRICES[ice.fuelType] ?? FUEL_PRICES['Gasohol 91'];
 
   return [
@@ -105,7 +125,7 @@ function faqFor(ev, ice) {
     },
     {
       q: `จุดคุ้มทุนของ ${ev.name} อยู่ที่เท่าไหร่?`,
-      a: `จุดคุ้มทุนอยู่ที่ ${be} โดยนับจากวันที่ออกรถที่ 15,000 กม./ปี — ตัวเลขนี้คือเดือนที่เงินที่จ่ายออกไปสะสมของทั้งสองคันเท่ากัน หลังจากนั้นส่วนต่างจะเพิ่มขึ้นเรื่อย ๆ`,
+      a: faqBreakEvenAnswer(ev, ice, base),
     },
     {
       q: `${ev.name} ค่าไฟต่อปีเท่าไหร่ และ ${ice.name} ค่าน้ำมันเท่าไหร่?`,
@@ -125,7 +145,7 @@ function faqFor(ev, ice) {
     },
     {
       q: 'ถ้าขับ 80 กม./วัน คุ้มกว่าเดิมไหม?',
-      a: `ยิ่งขับมากยิ่งคุ้ม ถ้าเพิ่มเป็น 80 กม./วัน (ประมาณ 29,200 กม./ปี) ${ev.name} จะประหยัดค่าใช้จ่ายในการใช้ได้ ${savingsPhrase(heavy.annualSaving)} ต่อปี และมีจุดคุ้มทุนที่ ${breakEvenText(heavy)}`,
+      a: `ยิ่งขับมากยิ่งคุ้ม ถ้าเพิ่มเป็น 80 กม./วัน (ประมาณ 29,200 กม./ปี) ${ev.name} จะประหยัดค่าใช้จ่ายในการใช้ได้ ${savingsPhrase(heavy.annualSaving)} ต่อปี ${faqHeavyBreakEvenClause(ev, ice, heavy)}`,
     },
     {
       q: `ค่าบำรุงรักษา ${ev.name} ถูกกว่าจริงไหม?`,
@@ -180,7 +200,7 @@ function assumptionsCard() {
         <ul class="assumption-list">
           <li>ค่าไฟ TOU off-peak ${formatNumber(TARIFFS.offPeak, 2)} บาท/kWh · มิเตอร์ปกติ ${formatNumber(TARIFFS.normal, 2)} บาท/kWh · DC สาธารณะ ${formatNumber(TARIFFS.publicDc, 2)} บาท/kWh</li>
           <li>Gasohol 91 ${formatNumber(FUEL_PRICES['Gasohol 91'], 2)} · Gasohol 95 ${formatNumber(FUEL_PRICES['Gasohol 95'], 2)} · ดีเซล ${formatNumber(FUEL_PRICES.Diesel, 2)} บาท/ลิตร</li>
-          <li>สูญเสียตอนชาร์จบ้าน ~10% · DC ~5%</li>
+          <li>สูญเสียตอนชาร์จบ้าน ~10% · DC ~8%</li>
           <li>ดอกเบี้ย flat rate: EV ${formatNumber(FINANCE.evInterestRate, 2)}% · น้ำมัน ${formatNumber(FINANCE.iceInterestRate, 2)}% ต่อปี เงินดาวน์ ${FINANCE.downPaymentPct}% ผ่อน ${FINANCE.loanYears} ปี</li>
           <li>มูลค่าขายต่อปีที่ 5: EV ${RESALE.evPctAt5Yr}% · น้ำมัน ${RESALE.icePctAt5Yr}% แล้วค่อย ๆ ลดลงตามอายุ</li>
           <li>ค่า wallbox + มิเตอร์ TOU 25,000 บาท (บ้านมิเตอร์ปกติ 15,000 บาท · คอนโด 0 บาท)</li>
@@ -331,8 +351,7 @@ export function createPages(ctx, ui) {
 
     return ui.layout({
       title: `EV vs ICE คุ้มไหม? คำนวณต้นทุนรวม 5–10 ปี รถ EV ไทย | ${SITE_NAME}`,
-      description:
-        'เครื่องคำนวณ EV vs รถน้ำมัน/ไฮบริด ฟรี: ต้นทุนรวม 5–10 ปี ค่างวด ดอกเบี้ย ค่าไฟ TOU มูลค่าขายต่อ และจุดคุ้มทุนรายเดือน พร้อมเปรียบเทียบ 120 คู่จากราคาตลาดไทย',
+      description: `เครื่องคำนวณ EV vs รถน้ำมัน/ไฮบริด ฟรี: ต้นทุนรวม 5–10 ปี ค่างวด ดอกเบี้ย ค่าไฟ TOU มูลค่าขายต่อ และจุดคุ้มทุนรายเดือน พร้อมเปรียบเทียบ ${EVS.length * ICES.length} คู่จากราคาตลาดไทย`,
       path: '/',
       page: 'tco',
       image: EDITORIAL_IMAGES.home,
@@ -753,10 +772,17 @@ export function createPages(ctx, ui) {
         ? `${ice.name} ถูกกว่าเมื่อคิดครบ 10 ปี`
         : 'ทั้งสองคันใกล้เคียงกันมาก';
 
+    const indexable = isIndexablePair(ev, ice);
+    const beDesc = base.breakEven
+      ? `จุดคุ้มทุน ${base.breakEven.label}`
+      : base.breakEvenReason === 'ev-cheaper-day-0'
+        ? 'EV ถูกกว่าตั้งแต่วันแรก'
+        : base.breakEvenReason === 'never'
+          ? 'ไม่คุ้มทุนใน 10 ปี'
+          : 'คุ้มทุนเกิน 10 ปี';
+
     const title = `${ev.name} vs ${ice.name} — คุ้มไหม? จุดคุ้มทุน ${beLabel} | ${SITE_NAME}`;
-    const description = truncate(
-      `เทียบ ${ev.name} (${THB(ev.price)}) กับ ${ice.name} (${THB(ice.price)}): ${diffPhrase} ใน 10 ปี จุดคุ้มทุน ${beLabel} — คิดดอกเบี้ย ค่าไฟ TOU และค่าเสื่อมแล้ว`,
-    );
+    const description = `เทียบ ${ev.name} vs ${ice.name} ใน 10 ปี: ${diffPhrase} · ${beDesc} (คิดค่าไฟ TOU ดอกเบี้ย และค่าเสื่อมแล้ว)`;
 
     const summaryCard = `<div class="card">
           <h3 class="card-title">${esc(ev.name)} vs ${esc(ice.name)} โดยสรุป</h3>
@@ -856,6 +882,7 @@ export function createPages(ctx, ui) {
       path,
       page: 'compare-detail',
       image: EDITORIAL_IMAGES.compareRoad,
+      robots: indexable ? 'index,follow,max-image-preview:large' : 'noindex,follow',
       bodyAttrs: ` data-ev-slug="${esc(ev.slug)}" data-ice-slug="${esc(ice.slug)}"`,
       scripts: ui.PAGE_SCRIPTS,
       jsonld: jsonLd(

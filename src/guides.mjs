@@ -140,7 +140,7 @@ const DC_NETWORKS = Object.freeze([
   }),
   Object.freeze({
     name: 'Elexa',
-    operator: 'การไฟฟ้านครหลวง (MEA)',
+    operator: 'กฟผ. (EGAT)',
     power: '50–120 kW',
     low: 6.5,
     high: 7.5,

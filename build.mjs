@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { createUi } from './src/ui.mjs';
 import { createPages } from './src/pages.mjs';
 import { createGuides, GUIDE_SLUGS } from './src/guides.mjs';
+import { isIndexablePair } from './src/calc.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const DIST = join(ROOT, 'dist');
@@ -73,7 +74,7 @@ const guides = createGuides(ctx, ui);
 const urls = [];
 const written = [];
 
-async function writePage(relPath, html) {
+async function writePage(relPath, html, { includeInSitemap = true } = {}) {
   if (/\bundefined\b/.test(html)) {
     throw new Error(`Found "undefined" in generated HTML: ${relPath}`);
   }
@@ -84,7 +85,9 @@ async function writePage(relPath, html) {
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, html, 'utf8');
   written.push(relPath);
-  urls.push(relPath === 'index.html' ? '/' : `/${relPath.replace(/index\.html$/, '')}`);
+  if (includeInSitemap) {
+    urls.push(relPath === 'index.html' ? '/' : `/${relPath.replace(/index\.html$/, '')}`);
+  }
 }
 
 function sitemap() {
@@ -154,7 +157,7 @@ function ogImage() {
   <text x="200" y="190" font-family="Plus Jakarta Sans, IBM Plex Sans Thai, sans-serif" font-size="30" font-weight="700" fill="#111827">EVSolarThai</text>
   <text x="112" y="300" font-family="IBM Plex Sans Thai, Plus Jakarta Sans, sans-serif" font-size="52" font-weight="700" fill="#111827">EV คุ้มจริงไหม? ดูต้นทุนรวม 5–10 ปี</text>
   <text x="112" y="366" font-family="IBM Plex Sans Thai, sans-serif" font-size="28" fill="#4B5563">ค่างวด · ค่าไฟ TOU · ค่าเสื่อม · จุดคุ้มทุน</text>
-  <text x="112" y="436" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="600" fill="#0F766E">120 คู่เปรียบเทียบ · ฟรี · ไม่ต้องสมัคร</text>
+  <text x="112" y="436" font-family="Plus Jakarta Sans, sans-serif" font-size="23" font-weight="600" fill="#0F766E">${EVS.length * ICES.length} คู่เปรียบเทียบ · ฟรี · ไม่ต้องสมัคร</text>
   <rect x="112" y="470" width="112" height="4" rx="2" fill="#0F766E"/>
 </svg>
 `;
@@ -181,13 +184,19 @@ async function main() {
   await writePage('solar-roi/index.html', pages.solar());
   await writePage('compare/index.html', pages.compareIndex());
 
+  let indexablePairs = 0;
+  let noindexPairs = 0;
   for (let evIndex = 0; evIndex < EVS.length; evIndex += 1) {
     for (let iceIndex = 0; iceIndex < ICES.length; iceIndex += 1) {
       const ev = EVS[evIndex];
       const ice = ICES[iceIndex];
+      const indexable = isIndexablePair(ev, ice);
+      if (indexable) indexablePairs += 1;
+      else noindexPairs += 1;
       await writePage(
         `compare/${ev.slug}-vs-${ice.slug}/index.html`,
         pages.compareDetail(ev, ice, evIndex, iceIndex),
+        { includeInSitemap: indexable },
       );
     }
   }
@@ -208,13 +217,16 @@ async function main() {
 
   // 7 hubs: home, dc-charge, charging, used-ev, solar, compare directory, guides hub.
   const expectedPages = 7 + GUIDE_SLUGS.length + EVS.length * ICES.length;
+  const expectedSitemapUrls = 7 + GUIDE_SLUGS.length + indexablePairs;
   if (htmlCount !== expectedPages) throw new Error(`Expected ${expectedPages} HTML pages, found ${htmlCount}`);
-  if (urls.length !== expectedPages) throw new Error(`Expected ${expectedPages} sitemap URLs, found ${urls.length}`);
+  if (urls.length !== expectedSitemapUrls) {
+    throw new Error(`Expected ${expectedSitemapUrls} sitemap URLs, found ${urls.length}`);
+  }
   assertCleanUrls();
 
   const sitemapStat = await stat(join(DIST, 'sitemap.xml'));
   console.log(
-    `[build] ${htmlCount} HTML pages · ${urls.length} sitemap URLs · sitemap ${sitemapStat.size} bytes · ${elapsed} ms`,
+    `[build] ${htmlCount} HTML pages · ${urls.length} sitemap URLs (${indexablePairs} indexable pairs, ${noindexPairs} noindex) · sitemap ${sitemapStat.size} bytes · ${elapsed} ms`,
   );
   console.log(`[build] site: ${SITE_BASE}/ · base path: ${BASE_PATH || '(root)'}`);
   console.log(`[build] output: ${relative(ROOT, DIST)}`);

@@ -31,7 +31,7 @@ export const FUEL_PRICES = Object.freeze({
 
 export const TARIFFS = Object.freeze({
   offPeak: 2.6, // TOU 22:00–09:00 (รวม Ft + VAT โดยประมาณ)
-  onPeak: 4.55, // TOU 09:00–22:00
+  onPeak: 5.8, // TOU 09:00–22:00 (รวม Ft + VAT โดยประมาณ)
   normal: 4.2, // มิเตอร์ปกติ บ้านอยู่อาศัย
   publicDc: 7.5, // สถานีชาร์จ DC สาธารณะ
 });
@@ -44,7 +44,7 @@ export const CHARGING_MIX = Object.freeze({
 });
 
 export const HOME_CHARGE_EFFICIENCY = 0.9; // สูญเสีย ~10% ตอนชาร์จ AC
-export const DC_CHARGE_EFFICIENCY = 0.95;
+export const DC_CHARGE_EFFICIENCY = 0.92; // สูญเสีย ~8% ตอนชาร์จ DC (ตรงกับ DC_CHARGE_LOSS)
 
 /** Flat-rate hire-purchase defaults for the Thai market. */
 export const FINANCE = Object.freeze({
@@ -353,6 +353,34 @@ export function hevSuggestion(list = [], spec = {}) {
 }
 
 /**
+ * Determine whether an EV vs ICE comparison pair is realistic enough to index
+ * in search engines (sitemap.xml + index,follow). Non-indexable pairs are
+ * still built so existing links and calculator selections keep working, but
+ * they carry `<meta name="robots" content="noindex,follow">`.
+ */
+export function isIndexablePair(ev, ice) {
+  if (!ev || !ice) return false;
+  const evSeg = String(ev.segment || '');
+  const iceSeg = String(ice.segment || '');
+
+  // 1) Exclude pickup trucks (no EV in the dataset is a pickup truck).
+  if (/กระบะ|pickup/i.test(iceSeg) || /กระบะ|pickup/i.test(evSeg)) return false;
+
+  // 2) Exclude extreme price gaps (> 1.75x).
+  const evPrice = num(ev.price, 0);
+  const icePrice = num(ice.price, 0);
+  if (evPrice <= 0 || icePrice <= 0) return false;
+  if (Math.max(evPrice, icePrice) / Math.min(evPrice, icePrice) > 1.75) return false;
+
+  // 3) Exclude 7-seat MPV paired with non-SUV/non-MPV EVs (small hatchbacks, eco, sedans).
+  const isSevenSeatMpv = num(ice.seats, 0) >= 7 || (/MPV/i.test(iceSeg) && /7/.test(iceSeg));
+  const isFamilyEv = /SUV|MPV/i.test(evSeg);
+  if (isSevenSeatMpv && !isFamilyEv) return false;
+
+  return true;
+}
+
+/**
  * @typedef {Object} EvSpec
  * @property {number} price                  ราคารถ (บาท)
  * @property {number} efficiencyKwhPer100km  อัตราสิ้นเปลืองจริง kWh/100 กม.
@@ -398,7 +426,7 @@ export function hevSuggestion(list = [], spec = {}) {
  * @param {number} [params.evResalePctAt5Yr=42]
  * @param {number} [params.iceResalePctAt5Yr=55]
  * @param {number} [params.homeEfficiency=0.9]
- * @param {number} [params.dcEfficiency=0.95]
+ * @param {number} [params.dcEfficiency=0.92]
  */
 export function calcEvVsIce(params = {}) {
   const evSpec = params.ev || {};
@@ -1259,7 +1287,7 @@ export const DC_NETWORKS = Object.freeze([
   Object.freeze({
     key: 'elexa',
     name: 'Elexa',
-    operator: 'การไฟฟ้านครหลวง (MEA)',
+    operator: 'กฟผ. (EGAT)',
     power: '50–120 kW',
     maxKw: 120,
     peakRate: 7.5,

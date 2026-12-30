@@ -9,11 +9,11 @@
       "gasohol91": 36.55,
       "diesel": 32.95,
       "evOffPeak": 2.6,
-      "evOnPeak": 4.55,
+      "evOnPeak": 5.8,
       "evNormal": 4.2,
       "evPublicDc": 7.5,
       "homeChargeLosses": 0.9,
-      "dcChargeLosses": 0.95
+      "dcChargeLosses": 0.92
     }
   },
   "evs": [

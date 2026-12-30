@@ -26,17 +26,17 @@
       "enabled": true
     },
     "wallboxAffiliate": {
-      "label": "ติดตั้ง Wallbox ที่บ้าน",
-      "sublabel": "ช่างตรวจหน้างาน รับประกัน 2 ปี ชาร์จ 7 kW",
+      "label": "เช็กราคา Wallbox 7kW (ZHIDA)",
+      "sublabel": "ร้าน Shopee Mall ทางการ 32A ใช้ได้กับรถ EV ทุกรุ่น",
       "url": "https://s.shopee.co.th/8VBfvnGXLu",
-      "badge": "เริ่ม 15,900 บาท",
+      "badge": "฿12,790 · Shopee Mall",
       "enabled": true
     },
     "solarQuote": {
-      "label": "ขอใบเสนอราคาโซลาร์รูฟ",
-      "sublabel": "เทียบ 3 บริษัทฟรี พร้อมคำนวณคืนทุนจริง",
+      "label": "ดูแพ็กเกจโซลาร์รูฟ 5kW (EVE Lighting)",
+      "sublabel": "ร้าน Shopee Mall ทางการ เช็กราคาและรายละเอียดแพ็กเกจ",
       "url": "https://s.shopee.co.th/gSobUd7cj",
-      "badge": "คืนทุน 5–7 ปี",
+      "badge": "฿190,000 · Shopee Mall",
       "enabled": true
     }
   }

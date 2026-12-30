@@ -5,7 +5,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { calcEvVsIce, calculateDcNetworks, formatNumber, FUEL_PRICES } from '../src/calc.mjs';
+import { calcEvVsIce, calculateDcNetworks, formatNumber, FUEL_PRICES, isIndexablePair } from '../src/calc.mjs';
 import { createUi } from '../src/ui.mjs';
 import { cashflowBar, compareSummary, roadTripInner, lineSummary } from '../src/view.mjs';
 
@@ -40,6 +40,11 @@ let robots = '';
 let css = '';
 let appJs = '';
 const vehicleData = JSON.parse(await readFile(join(ROOT, 'data', 'vehicles.json'), 'utf8'));
+const EXPECTED_INDEXABLE_PAIRS = vehicleData.evs.reduce(
+  (sum, ev) => sum + vehicleData.ices.filter((ice) => isIndexablePair(ev, ice)).length,
+  0,
+);
+const EXPECTED_SITEMAP_URLS = 7 + GUIDE_SLUGS.length + EXPECTED_INDEXABLE_PAIRS;
 const monetization = JSON.parse(await readFile(join(ROOT, 'data', 'monetization.json'), 'utf8'));
 const allCtaUrlsEmpty = Object.values(monetization.ctaLinks || {}).every(
   (link) => !String(link?.url || '').trim(),
@@ -88,7 +93,7 @@ before(async () => {
 
 test('build exits 0 and reports every page', () => {
   assert.match(buildStdout, new RegExp(`${EXPECTED_PAGES} HTML pages`));
-  assert.match(buildStdout, new RegExp(`${EXPECTED_PAGES} sitemap URLs`));
+  assert.match(buildStdout, new RegExp(`${EXPECTED_SITEMAP_URLS} sitemap URLs`));
   assert.match(buildStdout, new RegExp(`base path: ${BASE}`), 'build must report the deployment base path');
 });
 
@@ -117,13 +122,13 @@ test('every EV x ICE combination has exactly one page', () => {
   }
 });
 
-test('sitemap.xml is valid and lists exactly 312 absolute URLs', () => {
+test('sitemap.xml is valid and lists only hubs, guides, and indexable pairs', () => {
   assert.ok(sitemap.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
   assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
 
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  assert.equal(locs.length, EXPECTED_PAGES);
-  assert.equal(new Set(locs).size, EXPECTED_PAGES, 'sitemap URLs must be unique');
+  assert.equal(locs.length, EXPECTED_SITEMAP_URLS);
+  assert.equal(new Set(locs).size, EXPECTED_SITEMAP_URLS, 'sitemap URLs must be unique');
   locs.forEach((loc) => {
     assert.ok(loc.startsWith(SITE), `non-absolute loc: ${loc}`);
     assert.ok(loc.startsWith(`${SITE}/`), `loc must live under the base path: ${loc}`);
@@ -1986,4 +1991,93 @@ test('the decluttered home grids collapse to one column on a phone', () => {
   assert.match(css, /\.compare-link\s*\{[^}]*min-width:\s*0/, 'a pair link must be allowed to shrink');
   assert.ok(!/\.compare-link\s*\{[^}]*width:\s*\d+px/.test(css), 'no fixed width on a pair link');
   assert.match(css, /\.text-links\s*\{[^}]*flex-wrap:\s*wrap/, 'the quiet link list must wrap on a phone');
+});
+
+/* ------------------------------------------------------------------ */
+/* P0 Quality-First regression tests                                  */
+/* ------------------------------------------------------------------ */
+
+test('P0 factual accuracy: Elexa is EGAT (never MEA) and home description uses dynamic pair count', () => {
+  for (const path of ['dc-charge/index.html', 'guides/dc-charging-networks-thailand/index.html']) {
+    const html = pages.get(path);
+    assert.ok(html.includes('กฟผ. (EGAT)'), `${path} must credit Elexa to กฟผ. (EGAT)`);
+    assert.ok(!html.includes('การไฟฟ้านครหลวง (MEA)'), `${path} must not credit Elexa to MEA`);
+  }
+  const home = pages.get('index.html');
+  assert.ok(!home.includes('120 คู่'), 'stale 120 คู่ text must be gone from home');
+  assert.ok(home.includes(`${EXPECTED_PAIRS} คู่`), 'home must state the real pair count');
+  assert.ok(pages.get('guides/tou-meter-guide/index.html').includes('฿5.80'), 'TOU On-Peak must be ฿5.80');
+});
+
+test('P0 SEO: non-sensible pairs are noindex and absent from sitemap; sensible pairs are indexed', () => {
+  const locs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
+
+  const nonSensible = pages.get('compare/neta-v-ii-vs-mitsubishi-triton/index.html');
+  assert.ok(
+    nonSensible.includes('<meta name="robots" content="noindex,follow">'),
+    'neta-v-ii-vs-mitsubishi-triton must be noindex,follow',
+  );
+  assert.ok(
+    !locs.has(`${SITE}/compare/neta-v-ii-vs-mitsubishi-triton/`),
+    'neta-v-ii-vs-mitsubishi-triton must be absent from sitemap.xml',
+  );
+
+  const sensible = pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ/index.html');
+  assert.ok(
+    !sensible.includes('noindex'),
+    'byd-dolphin-vs-toyota-yaris-ativ must NOT be noindex',
+  );
+  assert.ok(
+    locs.has(`${SITE}/compare/byd-dolphin-vs-toyota-yaris-ativ/`),
+    'byd-dolphin-vs-toyota-yaris-ativ must be in sitemap.xml',
+  );
+
+  for (const ev of vehicleData.evs) {
+    for (const ice of vehicleData.ices) {
+      const slugPair = `${ev.slug}-vs-${ice.slug}`;
+      const html = pages.get(`compare/${slugPair}/index.html`);
+      const url = `${SITE}/compare/${slugPair}/`;
+      const indexable = isIndexablePair(ev, ice);
+      if (indexable) {
+        assert.ok(
+          html.includes('<meta name="robots" content="index,follow,max-image-preview:large">'),
+          `${slugPair} should be indexable`,
+        );
+        assert.ok(locs.has(url), `${slugPair} should be in sitemap.xml`);
+      } else {
+        assert.ok(
+          html.includes('<meta name="robots" content="noindex,follow">'),
+          `${slugPair} should be noindex,follow`,
+        );
+        assert.ok(!locs.has(url), `${slugPair} should NOT be in sitemap.xml`);
+      }
+    }
+  }
+});
+
+test('P0 SEO: zero comparison pages have awkward FAQ break-even phrasing or truncated meta descriptions', () => {
+  for (const [path, html] of comparePages()) {
+    assert.ok(!html.includes('จุดคุ้มทุนอยู่ที่ ถูกกว่า'), `${path} has awkward day-0 FAQ phrasing`);
+    assert.ok(!html.includes('จุดคุ้มทุนอยู่ที่ เกิน 10 ปี'), `${path} has awkward >10yr FAQ phrasing`);
+    assert.ok(!html.includes('จุดคุ้มทุนอยู่ที่ ไม่มีจุดคุ้มทุน'), `${path} has awkward never FAQ phrasing`);
+    assert.ok(!html.includes('มีจุดคุ้มทุนที่ ถูกกว่า'), `${path} has awkward heavy day-0 FAQ phrasing`);
+    assert.ok(!html.includes('มีจุดคุ้มทุนที่ เกิน'), `${path} has awkward heavy >10yr FAQ phrasing`);
+
+    const desc = html.match(/<meta name="description" content="([^"]+)">/)?.[1] || '';
+    assert.ok(!desc.endsWith('…'), `${path} meta description is truncated mid-word: ${desc}`);
+  }
+});
+
+test('P0 monetization: every active affiliate CTA block displays ลิงก์พันธมิตร disclosure', () => {
+  let pagesWithCta = 0;
+  for (const [path, html] of pages) {
+    if (!html.includes('class="cta-card"')) continue;
+    pagesWithCta += 1;
+    assert.ok(html.includes('class="cta-block"'), `${path} CTA cards must sit inside .cta-block`);
+    assert.ok(html.includes('ลิงก์พันธมิตร'), `${path} active CTA block must disclose ลิงก์พันธมิตร`);
+  }
+  assert.ok(pagesWithCta > 0, 'expected active Shopee affiliate CTA blocks on built pages');
+  const home = pages.get('index.html');
+  assert.ok(home.includes('เช็กราคา Wallbox 7kW (ZHIDA)'), 'home should show updated ZHIDA Wallbox CTA');
+  assert.ok(home.includes('ดูแพ็กเกจโซลาร์รูฟ 5kW (EVE Lighting)'), 'home should show updated EVE Lighting Solar CTA');
 });

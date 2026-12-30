@@ -32,6 +32,10 @@ import {
   FINANCE,
   RESALE,
   LIFESTYLES,
+  TARIFFS,
+  DC_CHARGE_EFFICIENCY,
+  DC_CHARGE_LOSS,
+  isIndexablePair,
 } from '../src/calc.mjs';
 
 /* ------------------------------------------------------------------ */
@@ -132,7 +136,7 @@ test('calcEvVsIce computes EV energy from a weighted TOU / normal / public mix',
     years: 5,
     mix: { offPeak: 0, normal: 0, publicDc: 1 },
   });
-  assert.equal(publicMix.ev.energyPerYear, round((1000 / 0.95) * 7.5));
+  assert.equal(publicMix.ev.energyPerYear, round((1000 / 0.92) * 7.5));
   assert.ok(publicMix.publicChargePremium > 0, 'public DC must be pricier than home TOU');
   assertCleanNumbers(publicMix);
 });
@@ -578,7 +582,7 @@ test('calcChargingCost prices full, partial and monthly charging', () => {
   assert.equal(offPeak.fullChargeCost, round((50 / 0.9) * 2.6));
   assert.equal(offPeak.partialChargeCost, round((30 / 0.9) * 2.6));
   assert.equal(normal.fullChargeCost, round((50 / 0.9) * 4.2));
-  assert.equal(dc.fullChargeCost, round((50 / 0.95) * 7.5));
+  assert.equal(dc.fullChargeCost, round((50 / 0.92) * 7.5));
   assert.equal(offPeak.monthlyCost, round((180 / 0.9) * 2.6));
   assert.equal(r.cheapest, 'offPeak');
   assert.equal(r.mixCost.perKm, round(r.mixCost.monthly / 1200, 2));
@@ -1286,4 +1290,44 @@ test('both new calculators stay JSON-safe across a realistic input matrix', () =
     assertCleanNumbers(r, `dc-${from}-${to}`);
     assert.equal(r.networks.length, DC_NETWORKS.length);
   }
+});
+
+/* ------------------------------------------------------------------ */
+/* P0 Quality-First regression tests                                  */
+/* ------------------------------------------------------------------ */
+
+test('P0 factual accuracy: TOU on-peak is 5.80, DC efficiency is 0.92 (8% loss), Elexa is EGAT', () => {
+  assert.equal(TARIFFS.onPeak, 5.8);
+  assert.equal(DC_CHARGE_EFFICIENCY, 0.92);
+  assert.equal(DC_CHARGE_LOSS, 0.08);
+  assert.equal(round(1 - DC_CHARGE_EFFICIENCY, 2), DC_CHARGE_LOSS);
+
+  const elexa = DC_NETWORKS.find((n) => n.key === 'elexa');
+  assert.ok(elexa, 'Elexa must exist in DC_NETWORKS');
+  assert.equal(elexa.operator, 'กฟผ. (EGAT)');
+  assert.ok(!elexa.operator.includes('การไฟฟ้านครหลวง'));
+});
+
+test('isIndexablePair filters pickups, extreme price gaps (>1.75x), and hatchback-vs-7-seat-MPV', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const data = JSON.parse(await readFile(new URL('../data/vehicles.json', import.meta.url), 'utf8'));
+  const ev = (slug) => data.evs.find((v) => v.slug === slug);
+  const ice = (slug) => data.ices.find((v) => v.slug === slug);
+
+  // Sensible pairs: indexable
+  assert.equal(isIndexablePair(ev('byd-dolphin'), ice('toyota-yaris-ativ')), true);
+  assert.equal(isIndexablePair(ev('byd-atto-3'), ice('honda-hrv-ehev')), true);
+  assert.equal(isIndexablePair(ev('byd-atto-3'), ice('mitsubishi-xpander')), true);
+
+  // Pickups: excluded
+  assert.equal(isIndexablePair(ev('neta-v-ii'), ice('mitsubishi-triton')), false);
+  assert.equal(isIndexablePair(ev('byd-atto-3'), ice('isuzu-dmax')), false);
+
+  // Extreme price gap (> 1.75x): excluded
+  assert.equal(isIndexablePair(ev('tesla-model-3'), ice('toyota-yaris-ativ')), false);
+  assert.equal(isIndexablePair(ev('neta-v-ii'), ice('toyota-camry-hev')), false);
+
+  // 7-seat MPV with small hatchback/eco EV: excluded
+  assert.equal(isIndexablePair(ev('byd-dolphin'), ice('mitsubishi-xpander')), false);
+  assert.equal(isIndexablePair(ev('neta-v-ii'), ice('mitsubishi-xpander')), false);
 });

@@ -1587,6 +1587,20 @@ input[type="range"]::-moz-range-thumb {
 
 /* ---------- CTAs, tool links, ads ---------- */
 
+.cta-block {
+  margin-top: 0.8rem;
+}
+
+.cta-disclosure {
+  margin: 0 0 0.45rem;
+  font-size: 0.74rem;
+  color: var(--slate-soft);
+}
+
+.cta-block .cta-grid {
+  margin-top: 0;
+}
+
 .cta-grid {
   display: grid;
   gap: 0.7rem;
@@ -2708,6 +2722,7 @@ input[type="range"]::-moz-range-thumb {
   .nav,
   .btn-row,
   .filter-bar,
+  .cta-block,
   .cta-grid,
   .tool-links,
   .ad-slot,
