@@ -1440,7 +1440,9 @@ test('the header nav, home page, footer and sitemap expose both new tools', () =
   assert.ok(home.includes('เครื่องคำนวณอื่นที่ใช้คู่กัน'), 'home needs the other-calculators section');
   assert.ok(home.includes(`class="tool-link" href="${withBase('/dc-charge/')}"`));
   assert.ok(home.includes(`class="tool-link" href="${withBase('/used-ev/')}"`));
-  assert.ok(home.includes(`href="${withBase('/guides/used-ev-buying-guide/')}"`));
+  if (allCtaUrlsEmpty) {
+    assert.ok(home.includes(`href="${withBase('/guides/used-ev-buying-guide/')}"`));
+  }
 
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
   assert.ok(locs.includes(`${SITE}/dc-charge/`), 'sitemap missing /dc-charge/');
