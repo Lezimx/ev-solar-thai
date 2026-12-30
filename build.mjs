@@ -4,17 +4,22 @@
  *
  * Emits into dist/:
  *   /                                     home hub + EV vs ICE calculator
+ *   /dc-charge/                           DC charging network comparator
  *   /ev-charging-tou/                     charging cost calculator
+ *   /used-ev/                             used EV & battery SoH calculator
  *   /solar-roi/                           solar + EV ROI calculator
- *   /compare/                             filterable directory (120 pairs)
- *   /compare/<ev>-vs-<ice>/               120 pre-rendered SEO pages
- *   /sitemap.xml, /robots.txt, /assets/*
+ *   /compare/                             filterable directory (300 pairs)
+ *   /compare/<ev>-vs-<ice>/               300 pre-rendered SEO pages
+ *   /guides/ + 5 guides                    Thai long-form buyer guides
+ *   /sitemap.xml, /robots.txt, /assets/* (incl. assets/images/*.jpg heroes)
  */
 import { mkdir, writeFile, readFile, copyFile, rm, readdir, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createUi } from './src/ui.mjs';
 import { createPages } from './src/pages.mjs';
+import { createGuides, GUIDE_SLUGS } from './src/guides.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const DIST = join(ROOT, 'dist');
@@ -54,6 +59,8 @@ const ctx = {
   SITE_NAME,
   SITE_URL: SITE_BASE,
   ADSENSE: (monetization.adsenseClient || '').trim(),
+  googleSiteVerification: (monetization.googleSiteVerification || '').trim(),
+  gaMeasurementId: (monetization.gaMeasurementId || '').trim(),
   META: vehicles.meta,
   YEAR: new Date().getFullYear(),
   monetization,
@@ -61,6 +68,7 @@ const ctx = {
 
 const ui = createUi(ctx);
 const pages = createPages(ctx, ui);
+const guides = createGuides(ctx, ui);
 
 const urls = [];
 const written = [];
@@ -83,7 +91,16 @@ function sitemap() {
   const entries = urls
     .map((u) => {
       const priority =
-        u === '/' ? '1.0' : u === '/compare/' ? '0.9' : u.startsWith('/compare/') ? '0.7' : '0.8';
+        u === '/'
+          ? '1.0'
+          : u === '/compare/' ||
+              u === '/guides/' ||
+              u === '/dc-charge/' ||
+              u === '/used-ev/'
+            ? '0.9'
+            : u.startsWith('/compare/')
+              ? '0.7'
+              : '0.8';
       return `  <url>\n    <loc>${SITE_BASE}${u}</loc>\n    <changefreq>${u === '/' ? 'weekly' : 'monthly'}</changefreq>\n    <priority>${priority}</priority>\n  </url>`;
     })
     .join('\n');
@@ -106,12 +123,25 @@ function assertCleanUrls() {
   }
 }
 
+/** Recursive copy so `assets/images/<any depth>/*.jpg` reaches `dist/assets/images/`. */
+async function copyDir(srcDir, destDir) {
+  if (!existsSync(srcDir)) return;
+  await mkdir(destDir, { recursive: true });
+  for (const entry of await readdir(srcDir, { withFileTypes: true })) {
+    const from = join(srcDir, entry.name);
+    const to = join(destDir, entry.name);
+    if (entry.isDirectory()) await copyDir(from, to);
+    else if (entry.isFile()) await copyFile(from, to);
+  }
+}
+
 async function copyAssets() {
   await mkdir(join(DIST, 'assets'), { recursive: true });
   await copyFile(join(ROOT, 'assets', 'style.css'), join(DIST, 'assets', 'style.css'));
   await copyFile(join(ROOT, 'assets', 'app.js'), join(DIST, 'assets', 'app.js'));
   await copyFile(join(ROOT, 'src', 'calc.mjs'), join(DIST, 'assets', 'calc.mjs'));
   await copyFile(join(ROOT, 'src', 'view.mjs'), join(DIST, 'assets', 'view.mjs'));
+  await copyDir(join(ROOT, 'assets', 'images'), join(DIST, 'assets', 'images'));
   await writeFile(join(DIST, 'assets', 'og-default.svg'), ogImage(), 'utf8');
 }
 
@@ -145,7 +175,9 @@ async function main() {
   await mkdir(DIST, { recursive: true });
 
   await writePage('index.html', pages.home());
+  await writePage('dc-charge/index.html', pages.dcCharge());
   await writePage('ev-charging-tou/index.html', pages.charging());
+  await writePage('used-ev/index.html', pages.usedEv());
   await writePage('solar-roi/index.html', pages.solar());
   await writePage('compare/index.html', pages.compareIndex());
 
@@ -160,6 +192,13 @@ async function main() {
     }
   }
 
+  await writePage('guides/index.html', guides.index());
+  for (const slug of GUIDE_SLUGS) {
+    const render = guides.bySlug[slug];
+    if (typeof render !== 'function') throw new Error(`Missing guide renderer: ${slug}`);
+    await writePage(`guides/${slug}/index.html`, render());
+  }
+
   await copyAssets();
   await writeFile(join(DIST, 'sitemap.xml'), sitemap(), 'utf8');
   await writeFile(join(DIST, 'robots.txt'), robots(), 'utf8');
@@ -167,8 +206,10 @@ async function main() {
   const htmlCount = await countHtml(DIST);
   const elapsed = Date.now() - BUILD_START;
 
-  if (htmlCount !== 124) throw new Error(`Expected 124 HTML pages, found ${htmlCount}`);
-  if (urls.length !== 124) throw new Error(`Expected 124 sitemap URLs, found ${urls.length}`);
+  // 7 hubs: home, dc-charge, charging, used-ev, solar, compare directory, guides hub.
+  const expectedPages = 7 + GUIDE_SLUGS.length + EVS.length * ICES.length;
+  if (htmlCount !== expectedPages) throw new Error(`Expected ${expectedPages} HTML pages, found ${htmlCount}`);
+  if (urls.length !== expectedPages) throw new Error(`Expected ${expectedPages} sitemap URLs, found ${urls.length}`);
   assertCleanUrls();
 
   const sitemapStat = await stat(join(DIST, 'sitemap.xml'));

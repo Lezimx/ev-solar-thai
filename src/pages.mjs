@@ -8,6 +8,10 @@ import {
   calcSolarRoi,
   buildVerdict,
   formatNumber,
+  calculateDcNetworks,
+  calculateUsedEvTco,
+  DC_PERIODS,
+  USED_EV_DEFAULTS,
   FUEL_PRICES,
   TARIFFS,
   SOLAR,
@@ -15,8 +19,20 @@ import {
   RESALE,
   LIFESTYLES,
 } from './calc.mjs';
-import { esc, THB, km, truncate, jsonLd, createLinker } from './ui.mjs';
-import { savingsPhrase, breakEvenText, pct } from './view.mjs';
+import { esc, THB, km, truncate, jsonLd, createLinker, EDITORIAL_IMAGES } from './ui.mjs';
+import { guideCards, HOME_GUIDE_SLUGS, GUIDE_SLUGS } from './guides.mjs';
+import {
+  savingsPhrase,
+  breakEvenText,
+  pct,
+  dcVerdictInner,
+  dcKpis,
+  dcTable,
+  dcWhy,
+  usedEvVerdictInner,
+  usedEvKpis,
+  usedEvTable,
+} from './view.mjs';
 
 const BASE = { annualKm: 15000, years: 10 };
 
@@ -56,9 +72,9 @@ function staticSummary(ctx, ev, ice) {
           <p class="card-sub">คำนวณล่วงหน้าด้วยสมมติฐานมาตรฐาน — ${esc(homeShare)}, ซื้อสด, หักมูลค่าขายต่อตามค่าเสื่อมจริง</p>
         </div>
       </div>
+      <p class="table-note">สรุปตัวเลขเบื้องต้น — ปรับระยะทาง การชาร์จ และการผ่อนได้จากเครื่องคำนวณด้านล่าง</p>
       <div class="table-wrap">
         <table class="data-table">
-          <caption>ตัวเลขคงที่สำหรับผู้อ่านและ Googlebot — ปรับระยะทาง การชาร์จ และการผ่อนได้จากเครื่องคำนวณด้านล่าง</caption>
           <thead>
             <tr>
               <th scope="col">ตัวชี้วัด (10 ปี)</th>
@@ -216,14 +232,19 @@ export function createPages(ctx, ui) {
     const body = `
 <section class="hero">
   <div class="container">
-    <p class="eyebrow">ข้อมูลตลาดไทย ${esc(META.updated)} · คำนวณในเบราว์เซอร์ 100%</p>
-    <h1>EV คุ้มจริงไหม? ดูต้นทุนรวม 5–10 ปี <span>แบบเห็นทุกบาท</span></h1>
-    <p class="lead">เปรียบเทียบรถ EV กับรถน้ำมันหรือไฮบริดด้วยเงินที่ต้องจ่ายจริง: ราคารถ ค่างวด ดอกเบี้ย ค่าไฟตามมิเตอร์ที่คุณมี ค่าประกัน ค่าบำรุงรักษา และมูลค่าขายต่อเมื่อถึงวันขาย — พร้อมบอกตรง ๆ ว่าคันไหนควรเลือก</p>
-    <div class="hero-meta">
-      <span class="pill">${EVS.length} รถ EV</span>
-      <span class="pill">${ICES.length} รถน้ำมัน / ไฮบริด</span>
-      <span class="pill">${EVS.length * ICES.length} คู่เปรียบเทียบ</span>
-      <span class="pill">${esc(LIFESTYLES.length)} รูปแบบที่ชาร์จ</span>
+    <div class="hero-split">
+      <div class="hero-copy">
+        <p class="eyebrow">ข้อมูลตลาดไทย ${esc(META.updated)} · คำนวณในเบราว์เซอร์ 100%</p>
+        <h1>EV คุ้มจริงไหม? ดูต้นทุนรวม 5–10 ปี <span>แบบเห็นทุกบาท</span></h1>
+        <p class="lead">เปรียบเทียบรถ EV กับรถน้ำมันหรือไฮบริดด้วยเงินที่ต้องจ่ายจริง: ราคารถ ค่างวด ดอกเบี้ย ค่าไฟตามมิเตอร์ที่คุณมี ค่าประกัน ค่าบำรุงรักษา และมูลค่าขายต่อเมื่อถึงวันขาย — พร้อมบอกตรง ๆ ว่าคันไหนควรเลือก</p>
+        <div class="hero-meta">
+          <span class="pill">${EVS.length} รถ EV</span>
+          <span class="pill">${ICES.length} รถน้ำมัน / ไฮบริด</span>
+          <span class="pill">${EVS.length * ICES.length} คู่เปรียบเทียบ</span>
+          <span class="pill">${esc(LIFESTYLES.length)} รูปแบบที่ชาร์จ</span>
+        </div>
+      </div>
+      ${ui.heroImage(EDITORIAL_IMAGES.home)}
     </div>
   </div>
 </section>
@@ -253,10 +274,10 @@ export function createPages(ctx, ui) {
 <section class="section tight">
   <div class="container">
     <div class="section-head">
-      <h2>เครื่องมืออื่นที่ใช้คู่กัน</h2>
+      <h2>เครื่องคำนวณอื่นที่ใช้คู่กัน</h2>
       <a href="${link('/compare/')}">ดูคู่เปรียบเทียบทั้งหมด</a>
     </div>
-    ${ui.quickToolCards()}
+    ${ui.calculatorCards()}
   </div>
 </section>
 
@@ -266,7 +287,18 @@ export function createPages(ctx, ui) {
       <h2>คู่ยอดนิยมที่คนไทยค้นหา</h2>
       <a href="${link('/compare/')}">ทั้งหมด ${EVS.length * ICES.length} คู่</a>
     </div>
-    ${ui.popularComparisons()}
+    ${ui.popularComparisonLinks()}
+    <p class="compare-more"><a class="btn btn-ghost" href="${link('/compare/')}">ดูครบทั้ง ${EVS.length * ICES.length} คู่เทียบ →</a></p>
+  </div>
+</section>
+
+<section class="section tight">
+  <div class="container">
+    <div class="section-head">
+      <h2>คู่มือที่ควรอ่านก่อนตัดสินใจ</h2>
+      <a href="${link('/guides/')}">ดูคู่มือทั้งหมด ${GUIDE_SLUGS.length} เรื่อง →</a>
+    </div>
+    ${guideCards(ctx, { slugs: HOME_GUIDE_SLUGS })}
   </div>
 </section>
 
@@ -286,7 +318,12 @@ export function createPages(ctx, ui) {
         <h2>ผลสรุปของคู่ตัวอย่าง</h2>
         <p class="muted">${esc(ev.name)} เทียบ ${esc(ice.name)} ที่ ${formatNumber(BASE.annualKm)} กม./ปี ใน 10 ปี: ${esc(savingsPhrase(result.difference))} หลังหักมูลค่าขายต่อแล้ว — ${esc(verdict.label)}</p>
         <h2 style="margin-top:1.2rem">ขั้นต่อไป</h2>
-        ${ui.decisionLinks(['evInsurance', 'carLoan', 'wallboxAffiliate', 'solarQuote'])}
+        ${ui.decisionTextLinks(['evInsurance', 'carLoan', 'wallboxAffiliate', 'solarQuote'], [
+          { href: '/guides/ev-insurance-guide/', title: 'คู่มือประกันรถ EV' },
+          { href: '/guides/used-ev-buying-guide/', title: 'เช็กลิสต์ซื้อ EV มือสอง' },
+          { href: '/dc-charge/', title: 'เทียบค่าชาร์จ DC ทุกค่าย' },
+          { href: '/compare/', title: 'คู่เปรียบเทียบทั้งหมด' },
+        ])}
       </div>
     </div>
   </div>
@@ -298,6 +335,7 @@ export function createPages(ctx, ui) {
         'เครื่องคำนวณ EV vs รถน้ำมัน/ไฮบริด ฟรี: ต้นทุนรวม 5–10 ปี ค่างวด ดอกเบี้ย ค่าไฟ TOU มูลค่าขายต่อ และจุดคุ้มทุนรายเดือน พร้อมเปรียบเทียบ 120 คู่จากราคาตลาดไทย',
       path: '/',
       page: 'tco',
+      image: EDITORIAL_IMAGES.home,
       bodyAttrs: ` data-default-ev="${esc(ev.slug)}" data-default-ice="${esc(ice.slug)}"`,
       scripts: ui.PAGE_SCRIPTS,
       jsonld: jsonLd(
@@ -360,13 +398,18 @@ export function createPages(ctx, ui) {
     const body = `
 <section class="hero">
   <div class="container">
-    <p class="eyebrow">เครื่องมือ 2 · ค่าไฟชาร์จ EV</p>
-    <h1>ชาร์จ EV ราคาเท่าไหร่? <span>เทียบ TOU มิเตอร์ปกติ และ DC สาธารณะ</span></h1>
-    <p class="lead">คำนวณค่าไฟชาร์จเต็ม 0–100% และ 20–80% ต่อเดือน ต่อกิโลเมตร พร้อมวิเคราะห์ว่าเปลี่ยนมิเตอร์ TOU คุ้มหรือไม่ จากอัตราค่าไฟจริงของไทยช่วง ${esc(META.updated)}</p>
-    <div class="hero-meta">
-      <span class="pill">TOU off-peak ${formatNumber(TARIFFS.offPeak, 2)} ฿/kWh</span>
-      <span class="pill">มิเตอร์ปกติ ${formatNumber(TARIFFS.normal, 2)} ฿/kWh</span>
-      <span class="pill">DC ${formatNumber(TARIFFS.publicDc, 2)} ฿/kWh</span>
+    <div class="hero-split">
+      <div class="hero-copy">
+        <p class="eyebrow">เครื่องมือ 2 · ค่าไฟชาร์จ EV</p>
+        <h1>ชาร์จ EV ราคาเท่าไหร่? <span>เทียบ TOU มิเตอร์ปกติ และ DC สาธารณะ</span></h1>
+        <p class="lead">คำนวณค่าไฟชาร์จเต็ม 0–100% และ 20–80% ต่อเดือน ต่อกิโลเมตร พร้อมวิเคราะห์ว่าเปลี่ยนมิเตอร์ TOU คุ้มหรือไม่ จากอัตราค่าไฟจริงของไทยช่วง ${esc(META.updated)}</p>
+        <div class="hero-meta">
+          <span class="pill">TOU off-peak ${formatNumber(TARIFFS.offPeak, 2)} ฿/kWh</span>
+          <span class="pill">มิเตอร์ปกติ ${formatNumber(TARIFFS.normal, 2)} ฿/kWh</span>
+          <span class="pill">DC ${formatNumber(TARIFFS.publicDc, 2)} ฿/kWh</span>
+        </div>
+      </div>
+      ${ui.heroImage(EDITORIAL_IMAGES.touMeter)}
     </div>
   </div>
 </section>
@@ -466,6 +509,7 @@ export function createPages(ctx, ui) {
         'คำนวณค่าไฟชาร์จรถ EV: เต็ม 0–100%, 20–80%, ต่อเดือน และต่อกิโลเมตร พร้อมวิเคราะห์จุดคืนทุนการเปลี่ยนมิเตอร์ TOU เทียบมิเตอร์ปกติและสถานี DC',
       path: '/ev-charging-tou/',
       page: 'charging',
+      image: EDITORIAL_IMAGES.touMeter,
       scripts: ui.PAGE_SCRIPTS,
       jsonld: jsonLd({
         '@type': 'WebApplication',
@@ -493,13 +537,18 @@ export function createPages(ctx, ui) {
     const body = `
 <section class="hero">
   <div class="container">
-    <p class="eyebrow">เครื่องมือ 3 · โซลาร์รูฟ + EV</p>
-    <h1>ติดโซลาร์บ้านพร้อมชาร์จ EV <span>คืนทุนกี่ปี?</span></h1>
-    <p class="lead">คำนวณค่าไฟที่ประหยัดได้จริงจากระบบ 3 / 5 / 10 kW รวมการชาร์จ EV กลางวัน พร้อมกระแสเงินสดสะสม 25 ปี และจุดคืนทุนเป็นรายเดือน</p>
-    <div class="hero-meta">
-      <span class="pill">คืนทุน ${esc(result.paybackLabel)}</span>
-      <span class="pill">ประหยัด ${THB(result.monthlySaving)}/เดือน</span>
-      <span class="pill">กำไรสุทธิ 25 ปี ${THB(result.netProfit25)}</span>
+    <div class="hero-split">
+      <div class="hero-copy">
+        <p class="eyebrow">เครื่องมือ 3 · โซลาร์รูฟ + EV</p>
+        <h1>ติดโซลาร์บ้านพร้อมชาร์จ EV <span>คืนทุนกี่ปี?</span></h1>
+        <p class="lead">คำนวณค่าไฟที่ประหยัดได้จริงจากระบบ 3 / 5 / 10 kW รวมการชาร์จ EV กลางวัน พร้อมกระแสเงินสดสะสม 25 ปี และจุดคืนทุนเป็นรายเดือน</p>
+        <div class="hero-meta">
+          <span class="pill">คืนทุน ${esc(result.paybackLabel)}</span>
+          <span class="pill">ประหยัด ${THB(result.monthlySaving)}/เดือน</span>
+          <span class="pill">กำไรสุทธิ 25 ปี ${THB(result.netProfit25)}</span>
+        </div>
+      </div>
+      ${ui.heroImage(EDITORIAL_IMAGES.solarEv)}
     </div>
   </div>
 </section>
@@ -598,6 +647,7 @@ export function createPages(ctx, ui) {
         'คำนวณโซลาร์รูฟสำหรับบ้านที่มี EV: ประหยัดค่าไฟต่อเดือน จุดคืนทุนรายเดือน กระแสเงินสดสะสม 25 ปี และกำไรสุทธิ จากระบบ 3/5/10 kW ในประเทศไทย',
       path: '/solar-roi/',
       page: 'solar',
+      image: EDITORIAL_IMAGES.solarEv,
       scripts: ui.PAGE_SCRIPTS,
       jsonld: jsonLd({
         '@type': 'WebApplication',
@@ -629,9 +679,14 @@ export function createPages(ctx, ui) {
     const body = `
 <section class="hero">
   <div class="container">
-    <p class="eyebrow">${pairs.length} คู่เปรียบเทียบ</p>
-    <h1>เทียบรถ EV กับรถน้ำมันและไฮบริด <span>ทุกคู่ในที่เดียว</span></h1>
-    <p class="lead">เลือกคู่ที่สนใจเพื่อดูจุดคุ้มทุน ค่าไฟต่อปี และต้นทุนสุทธิหลังหักมูลค่าขายต่อที่คำนวณไว้ล่วงหน้าแล้ว หรือค้นหาชื่อรถที่คุณกำลังตัดสินใจอยู่</p>
+    <div class="hero-split">
+      <div class="hero-copy">
+        <p class="eyebrow">${pairs.length} คู่เปรียบเทียบ</p>
+        <h1>เทียบรถ EV กับรถน้ำมันและไฮบริด <span>ทุกคู่ในที่เดียว</span></h1>
+        <p class="lead">เลือกคู่ที่สนใจเพื่อดูจุดคุ้มทุน ค่าไฟต่อปี และต้นทุนสุทธิหลังหักมูลค่าขายต่อที่คำนวณไว้ล่วงหน้าแล้ว หรือค้นหาชื่อรถที่คุณกำลังตัดสินใจอยู่</p>
+      </div>
+      ${ui.heroImage(EDITORIAL_IMAGES.compareRoad)}
+    </div>
   </div>
 </section>
 
@@ -670,6 +725,7 @@ export function createPages(ctx, ui) {
       description: `รวม ${pairs.length} คู่เปรียบเทียบรถ EV กับรถน้ำมัน/ไฮบริดในไทย พร้อมจุดคุ้มทุน ค่าไฟต่อปี และต้นทุนสุทธิหลังหักมูลค่าขายต่อ ค้นหาและกรองตามแบรนด์ได้ทันที`,
       path: '/compare/',
       page: 'directory',
+      image: EDITORIAL_IMAGES.compareRoad,
       scripts: ui.PAGE_SCRIPTS,
       jsonld: jsonLd({
         '@type': 'CollectionPage',
@@ -734,14 +790,19 @@ export function createPages(ctx, ui) {
 
 <section class="section tight">
   <div class="container">
-    <p class="eyebrow">เปรียบเทียบเฉพาะรุ่น</p>
-    <h1>${esc(ev.name)} vs ${esc(ice.name)}: คุ้มไหมใน 5–10 ปี?</h1>
-    <p class="lead">${esc(verdictLine)} — วิเคราะห์จากราคารถ ค่างวดและดอกเบี้ยจริง ค่าไฟตามมิเตอร์ที่คุณใช้ ค่าน้ำมัน ${esc(ice.fuelType)} เบี้ยประกัน ค่าบำรุงรักษา และมูลค่าขายต่อของตลาดไทย ${esc(META.updated)}</p>
-    <div class="hero-meta">
-      <span class="pill">EV ${THB(ev.price)}</span>
-      <span class="pill">${esc(ice.name)} ${THB(ice.price)}</span>
-      <span class="pill">จุดคุ้มทุน ${esc(beLabel)}</span>
-      <span class="pill ${tone}">${esc(diffPhrase)} ใน 10 ปี</span>
+    <div class="hero-split is-compact">
+      <div class="hero-copy">
+        <p class="eyebrow">เปรียบเทียบเฉพาะรุ่น</p>
+        <h1>${esc(ev.name)} vs ${esc(ice.name)}: คุ้มไหมใน 5–10 ปี?</h1>
+        <p class="lead">${esc(verdictLine)} — วิเคราะห์จากราคารถ ค่างวดและดอกเบี้ยจริง ค่าไฟตามมิเตอร์ที่คุณใช้ ค่าน้ำมัน ${esc(ice.fuelType)} เบี้ยประกัน ค่าบำรุงรักษา และมูลค่าขายต่อของตลาดไทย ${esc(META.updated)}</p>
+        <div class="hero-meta">
+          <span class="pill">EV ${THB(ev.price)}</span>
+          <span class="pill">${esc(ice.name)} ${THB(ice.price)}</span>
+          <span class="pill">จุดคุ้มทุน ${esc(beLabel)}</span>
+          <span class="pill ${tone}">${esc(diffPhrase)} ใน 10 ปี</span>
+        </div>
+      </div>
+      ${ui.heroImage(EDITORIAL_IMAGES.compareRoad)}
     </div>
   </div>
 </section>
@@ -794,6 +855,7 @@ export function createPages(ctx, ui) {
       description,
       path,
       page: 'compare-detail',
+      image: EDITORIAL_IMAGES.compareRoad,
       bodyAttrs: ` data-ev-slug="${esc(ev.slug)}" data-ice-slug="${esc(ice.slug)}"`,
       scripts: ui.PAGE_SCRIPTS,
       jsonld: jsonLd(
@@ -832,5 +894,473 @@ export function createPages(ctx, ui) {
     });
   }
 
-  return { home, charging, solar, compareIndex, compareDetail };
+  function dcCharge() {
+    const ev = EVS.find((v) => v.slug === 'byd-dolphin') || EVS[0];
+    const spec = {
+      batteryKwh: ev.batteryKwh,
+      dcChargingKw: ev.dcChargingKw,
+      efficiencyKwhPer100km: ev.efficiencyKwhPer100km,
+      startSoc: 20,
+      targetSoc: 80,
+    };
+    const peak = calculateDcNetworks({ ...spec, period: 'peak' });
+    const offpeak = calculateDcNetworks({ ...spec, period: 'offpeak' });
+    const cheap = peak.cheapest;
+    const dear = peak.priciest;
+    const offCheap = offpeak.cheapest;
+    const diffPeakOff = Math.max(0, cheap.cost - offCheap.cost);
+
+    const faqs = [
+      {
+        q: 'ตู้ DC ค่ายไหนถูกที่สุดในประเทศไทย?',
+        a: `ที่การชาร์จ ${formatNumber(peak.startSoc)}→${formatNumber(peak.targetSoc)}% ของ ${ev.name} ช่วง Peak ค่ายที่ถูกที่สุดคือ ${cheap.name} อยู่ที่ ${THB(cheap.rate, 2)} บาท/หน่วย หรือประมาณ ${THB(cheap.cost)} ต่อครั้ง ขณะที่ ${dear.name} อยู่ที่ ${THB(dear.rate, 2)} บาท/หน่วย หรือ ${THB(dear.cost)} ต่อครั้ง — เรตจริงขึ้นกับพื้นที่ โปรสมาชิก และเวลาที่ชาร์จ`,
+      },
+      {
+        q: 'Peak กับ Off-Peak ต่างกันแค่ไหนสำหรับตู้ DC?',
+        a: `หลายค่ายคิดเรตกลางวันจันทร์–ศุกร์ 09:00–22:00 สูงกว่ากลางคืนและวันหยุด ตัวอย่างนี้ ${ev.name} จ่าย ${THB(cheap.cost)} ช่วง Peak และ ${THB(offCheap.cost)} ช่วง Off-Peak ที่ ${offCheap.name} — ต่างกัน ${THB(diffPeakOff)} ต่อการชาร์จหนึ่งครั้ง`,
+      },
+      {
+        q: 'ทำไมชาร์จ 20–80% ใช้ไฟมากกว่าความจุแบตที่เพิ่มขึ้น?',
+        a: `เพราะมีการสูญเสียประมาณ ${formatNumber(peak.lossPct)}% ระหว่างตู้กับแบตเตอรี่ ตัวอย่างนี้ได้ไฟเข้าแบต ${formatNumber(peak.energyToBatteryKwh, 1)} kWh แต่ถูกคิดเงินที่มิเตอร์ ${formatNumber(peak.energyFromGridKwh, 1)} kWh ตัวเลขที่จ่ายจริงจึงเป็นตัวหลัง`,
+      },
+      {
+        q: 'ทำไมตู้ 250 kW ไม่ได้ทำให้ชาร์จเร็วขึ้นสำหรับรถทุกรุ่น?',
+        a: `เวลาชาร์จคิดจากกำลัง DC ที่รถรับได้เป็นเพดาน ไม่ใช่กำลังของตู้ ${ev.name} รับได้ ${formatNumber(ev.dcChargingKw)} kW ดังนั้นเวลาในตารางจึงใกล้เคียงกันทุกค่าย — รถที่รับไฟได้ 170 kW อย่าง Tesla Model 3 จึงได้เปรียบเฉพาะตู้ที่จ่ายไฟได้สูงจริง`,
+      },
+      {
+        q: 'ราคาในตารางนี้ใช้ได้จริงแค่ไหน?',
+        a: 'เป็นค่าประมาณปลายปี 2026 จากราคาหน้าตู้และในแอปของแต่ละค่าย แต่ละสถานีคิดต่างกันตามพื้นที่ ค่าไฟของการไฟฟ้า และโปรโมชันรายไตรมาส บางแห่งมีค่าจอดเมื่อชาร์จเต็มแล้วไม่ถอดสาย ควรตรวจราคาในแอปก่อนชาร์จทุกครั้ง',
+      },
+    ];
+
+    const relatedTools = [
+      {
+        href: '/guides/dc-charging-networks-thailand/',
+        title: 'คู่มือเทียบค่าชาร์จ DC ทุกค่าย',
+        copy: 'ตารางราคาต่อหน่วย ค่าชาร์จต่อ 100 กม. และวิธีเลือกค่ายให้จ่ายน้อยที่สุด',
+      },
+      {
+        href: '/',
+        title: 'เครื่องคำนวณ EV vs ICE 5–10 ปี',
+        copy: 'ดูว่าค่าไฟ DC ทั้งปีของรถคันนี้หนักแค่ไหนเมื่อเทียบกับค่าน้ำมัน',
+      },
+    ];
+
+    const body = `
+<section class="hero">
+  <div class="container">
+    <div class="hero-split">
+      <div class="hero-copy">
+        <p class="eyebrow">เครื่องมือ 4 · ค่าชาร์จ DC สาธารณะ</p>
+        <h1>ตู้ DC ค่ายไหนถูกที่สุด? <span>เทียบ 6 เครือข่ายในไทยก่อนออกทริป</span></h1>
+        <p class="lead">เลือก SoC เริ่ม–สิ้นสุด และช่วงเวลาที่ชาร์จ แล้วดูอันดับค่าชาร์จของ PTT EV Station PluZ, PEA VOLTA, Elexa, ReverSharger, Tesla Supercharger และ EA Anywhere — คิดไฟที่จ่ายจริงเมื่อสูญเสีย ${formatNumber(peak.lossPct)}% พร้อมเวลาและค่าไฟต่อกิโลเมตร</p>
+        <div class="hero-meta">
+          <span class="pill">${formatNumber(peak.networkCount)} เครือข่าย</span>
+          <span class="pill">Peak / Off-Peak</span>
+          <span class="pill">สูญเสีย ${formatNumber(peak.lossPct)}%</span>
+          <span class="pill">อ้างอิง ${esc(META.updated)}</span>
+        </div>
+      </div>
+      ${ui.heroImage(EDITORIAL_IMAGES.dcCharge)}
+    </div>
+  </div>
+</section>
+
+<section class="section" id="calculator">
+  <div class="container">
+    <div class="calc-layout">
+      <aside class="calc-form-col">
+        <div class="card calc-panel">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">ตั้งค่าการชาร์จหนึ่งครั้ง</h2>
+              <p class="card-sub">ค่าเริ่มต้นอ้างอิง ${esc(ev.name)} (${formatNumber(ev.batteryKwh, 1)} kWh · DC ${formatNumber(ev.dcChargingKw)} kW)</p>
+            </div>
+          </div>
+          <form class="stack" data-dc-form>
+            <div class="field">
+              <label class="label" for="dc-ev">รุ่นรถ EV</label>
+              <select id="dc-ev">
+                ${EVS.map((v) => `<option value="${esc(v.slug)}"${v.slug === ev.slug ? ' selected' : ''}>${esc(v.name)} — ${formatNumber(v.batteryKwh, 1)} kWh · DC ${formatNumber(v.dcChargingKw)} kW</option>`).join('\n                ')}
+              </select>
+              <span class="field-hint">เวลาในตารางคิดจากกำลัง DC ของรถ ไม่ใช่กำลังสูงสุดของตู้</span>
+            </div>
+            <details class="advanced-panel" data-dc-custom>
+              <summary>
+                <span class="advanced-title">กำหนดแบตและกำลังชาร์จเอง</span>
+                <span class="advanced-tag">ไม่บังคับ</span>
+              </summary>
+              <div class="advanced-body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label class="label" for="dc-battery">ความจุแบต (kWh)</label>
+                    <input type="number" id="dc-battery" min="10" max="180" step="0.1" inputmode="decimal" placeholder="${formatNumber(ev.batteryKwh, 1)}">
+                    <span class="field-hint">เว้นว่าง = ใช้ค่าของรุ่นที่เลือก</span>
+                  </div>
+                  <div class="field">
+                    <label class="label" for="dc-kw">กำลังชาร์จ DC สูงสุด (kW)</label>
+                    <input type="number" id="dc-kw" min="10" max="350" step="1" inputmode="numeric" placeholder="${formatNumber(ev.dcChargingKw)}">
+                    <span class="field-hint">เว้นว่าง = ใช้ค่าของรุ่นที่เลือก</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <div class="field">
+              <label class="label" for="dc-start">SoC เริ่มต้น <output id="dc-start-out" for="dc-start">${formatNumber(peak.startSoc)}%</output></label>
+              <input type="range" id="dc-start" min="0" max="100" step="5" value="${formatNumber(peak.startSoc)}" data-suffix="%">
+            </div>
+            <div class="field">
+              <label class="label" for="dc-target">SoC เป้าหมาย <output id="dc-target-out" for="dc-target">${formatNumber(peak.targetSoc)}%</output></label>
+              <input type="range" id="dc-target" min="0" max="100" step="5" value="${formatNumber(peak.targetSoc)}" data-suffix="%">
+              <span class="field-hint">ช่วง 20–80% คือช่วงที่ได้ไฟเร็วที่สุดต่อนาที · 80–100% ช้าและแพงต่อหน่วยมากกว่า</span>
+            </div>
+            <div class="field">
+              <span class="label">ช่วงเวลาที่ชาร์จ</span>
+              <div class="segmented" data-dc-period role="radiogroup" aria-label="ช่วงเวลาที่ชาร์จ">
+                ${DC_PERIODS.map((period, index) => `<label><input type="radio" name="dc-period" value="${period.key}"${index === 0 ? ' checked' : ''}><span>${esc(period.label)}</span></label>`).join('\n                ')}
+              </div>
+              <span class="field-hint">Peak = ${esc(DC_PERIODS[0].detail)} · Off-Peak = ${esc(DC_PERIODS[1].detail)}</span>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" type="button" data-share>คัดลอกลิงก์ผลคำนวณ</button>
+              <button class="btn btn-ghost" type="button" data-print>พิมพ์ / บันทึก PDF</button>
+            </div>
+          </form>
+        </div>
+      </aside>
+      <div class="stack calc-result-col">
+        <div class="verdict ev" id="dc-verdict">${dcVerdictInner(peak)}</div>
+        <div class="card">
+          <div class="kpi-grid" id="dc-kpis" style="margin-top:0">${dcKpis(peak)}</div>
+        </div>
+        <div class="card" id="dc-table">${dcTable(peak)}</div>
+        ${ui.adSlot()}
+      </div>
+    </div>
+
+    <div class="grid two" style="margin-top:1.4rem">
+      <div class="card">
+        <h2 class="card-title">ทำไมค่าไฟต่อครั้งไม่เท่ากันทั้งที่ราคาใกล้กัน</h2>
+        <div id="dc-why">${dcWhy(peak, offpeak)}</div>
+      </div>
+      <div class="card">
+        <h2 class="card-title">ข้อจำกัดที่บอกตรง ๆ</h2>
+        <ul class="assumption-list">
+          <li>ราคาเป็นค่าประมาณปลายปี 2026 จากราคาหน้าตู้และในแอป แต่ละสถานีคิดต่างกันตามพื้นที่และการไฟฟ้าเจ้าของตู้</li>
+          <li>ไม่คิดโปรสมาชิก ส่วนลดแอป และค่าธรรมเนียมรายนาที ซึ่งอาจทำให้ถูกหรือแพงกว่าตาราง 10–20%</li>
+          <li>เวลาชาร์จเป็นค่าประมาณรวมการลดกำลังช่วงท้ายแบตแล้ว สภาพอากาศและอุณหภูมิแบตเปลี่ยนได้หลายนาที</li>
+          <li>ถ้าชาร์จตู้เดียวกันร่วมกับรถคันอื่น กำลังไฟอาจถูกแบ่งครึ่งและเวลานานขึ้น</li>
+        </ul>
+        ${ui.decisionLinks(['evInsurance', 'carLoan'], relatedTools)}
+      </div>
+    </div>
+
+    <div class="card faq" style="margin-top:1.4rem">
+      <h2 class="card-title">คำถามที่พบบ่อย: ค่าชาร์จ DC ในไทย</h2>
+      ${faqs
+        .map(
+          (item, index) => `<details${index === 0 ? ' open' : ''}>
+        <summary>${esc(item.q)}</summary>
+        <p>${esc(item.a)}</p>
+      </details>`,
+        )
+        .join('\n      ')}
+      <p class="panel-note">อ่านต่อ: <a href="${link('/guides/dc-charging-networks-thailand/')}">คู่มือเทียบค่าชาร์จ DC ทุกค่ายในไทย</a> · <a href="${link('/')}">เครื่องคำนวณต้นทุนรวม EV vs น้ำมัน</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="section tight">
+  <div class="container">
+    <div class="section-head">
+      <h2>เครื่องมือที่ใช้คู่กัน</h2>
+      <a href="${link('/guides/')}">คู่มือทั้งหมด</a>
+    </div>
+    ${ui.toolLinks(relatedTools)}
+  </div>
+</section>`;
+
+    return ui.layout({
+      title: `ตู้ DC ค่ายไหนถูกที่สุด? เทียบค่าชาร์จ 6 เครือข่ายในไทย | ${SITE_NAME}`,
+      description: truncate(
+        `เทียบค่าชาร์จ DC 6 เครือข่ายในไทยแบบ Peak/Off-Peak เลือก SoC เริ่ม–สิ้นสุด ดูไฟที่จ่ายจริงเมื่อสูญเสีย ${formatNumber(peak.lossPct)}% ค่าไฟต่อครั้ง ต่อ กม. และเวลาชาร์จจากกำลัง DC ของรถคุณ`,
+      ),
+      path: '/dc-charge/',
+      page: 'dc-charge',
+      image: EDITORIAL_IMAGES.dcCharge,
+      bodyAttrs: ` data-default-ev="${esc(ev.slug)}"`,
+      scripts: ui.PAGE_SCRIPTS,
+      jsonld: jsonLd(
+        {
+          '@type': 'WebApplication',
+          name: `เครื่องคำนวณเทียบค่าชาร์จ DC 6 เครือข่ายในไทย | ${SITE_NAME}`,
+          url: `${SITE_BASE}/dc-charge/`,
+          applicationCategory: 'FinanceApplication',
+          operatingSystem: 'Web',
+          inLanguage: 'th',
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'THB' },
+          description:
+            'เปรียบเทียบค่าชาร์จ DC ของ PTT EV Station PluZ, PEA VOLTA, Elexa, ReverSharger, Tesla Supercharger และ EA Anywhere ตาม SoC และช่วงเวลา Peak/Off-Peak',
+        },
+        {
+          '@type': 'FAQPage',
+          mainEntity: faqs.map((item) => ({
+            '@type': 'Question',
+            name: item.q,
+            acceptedAnswer: { '@type': 'Answer', text: item.a },
+          })),
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'หน้าแรก', item: `${SITE_BASE}/` },
+            { '@type': 'ListItem', position: 2, name: 'เทียบค่าชาร์จ DC', item: `${SITE_BASE}/dc-charge/` },
+          ],
+        },
+      ),
+      body,
+    });
+  }
+
+  function usedEv() {
+    const ev = EVS.find((v) => v.slug === 'byd-atto-3') || EVS[0];
+    const ice = ICES.find((v) => v.slug === 'toyota-yaris-cross-hev') || ICES[0];
+    const base = {
+      soh: USED_EV_DEFAULTS.soh,
+      ageYears: USED_EV_DEFAULTS.ageYears,
+      warrantyYears: USED_EV_DEFAULTS.warrantyYears,
+      annualKm: USED_EV_DEFAULTS.annualKm,
+    };
+    const result = calculateUsedEvTco({ ev, ice, ...base });
+    const risky = calculateUsedEvTco({
+      ev,
+      ice,
+      soh: 78,
+      ageYears: 6,
+      warrantyYears: 1,
+      annualKm: USED_EV_DEFAULTS.annualKm,
+    });
+    const cheapRun = calculateUsedEvTco({ ev, ice, ...base, lifestyle: 'condo' });
+
+    const faqs = [
+      {
+        q: 'EV มือสองที่ SoH 92% ยังน่าใช้ไหม?',
+        a: `SoH ${formatNumber(result.soh)}% หมายถึงระยะทางที่ใช้ได้จริงเหลือประมาณ ${formatNumber(result.realRangeKm)} กม. จาก ${formatNumber(result.newRangeKm)} กม. ตอนใหม่ หรือหายไป ${formatNumber(result.rangeLossKm)} กม. ซึ่งยังเพียงพอกับการใช้งานประจำวัน ที่ ${formatNumber(result.annualKm)} กม./ปี ต้นทุนสุทธิ ${result.years} ปีอยู่ที่ ${THB(result.used.total)}`,
+      },
+      {
+        q: 'EV มือสองคุ้มกว่าป้ายแดงจริงไหม?',
+        a: `ในตัวอย่างนี้ ${ev.name} มือสองที่ ${formatNumber(result.soh)}% ราคา ${THB(result.askingPrice)} มีต้นทุนสุทธิ ${result.years} ปี ${THB(result.used.total)} เทียบป้ายแดงรุ่นเดียวกัน ${THB(result.new.total)} ต่างกัน ${THB(Math.max(0, result.differenceVsNew))} ตัวเลขนี้เปลี่ยนตามราคาที่ต่อรองได้และสภาพแบตจริง`,
+      },
+      {
+        q: 'วารันตีแบตเหลือไม่ครบ 5 ปี อันตรายแค่ไหน?',
+        a: `ถ้าวารันตีเหลือ ${formatNumber(risky.warrantyYears, 0)} ปีและ SoH ${formatNumber(risky.soh)}% แบบจำลองนี้เผื่อความเสี่ยงแบตไว้ ${THB(risky.battery.buffer)} จากค่าเปลี่ยนแพ็คประมาณ ${THB(risky.battery.replacementCost)} เพราะความเสี่ยงตกอยู่กับคุณหลังวารันตีหมด`,
+      },
+      {
+        q: 'ทำไมค่าเสื่อมของ EV มือสองถึงคิดจากราคาที่จ่าย ไม่ใช่ราคาป้ายแดง?',
+        a: `เพราะเงินที่คุณจะหายไปจริงคือ ${THB(result.askingPrice)} ที่จ่ายวันนี้ ลบมูลค่าขายต่อของรถอายุ ${formatNumber(result.ageYears + result.years, 0)} ปี ซึ่งประเมินไว้ที่ ${THB(result.used.resaleValue)} — ไม่ใช่ราคาป้ายแดงที่คนแรกจ่ายไปแล้ว`,
+      },
+      {
+        q: 'ชาร์จที่คอนโดแพงกว่าชาร์จที่บ้านแค่ไหน?',
+        a: `ที่ ${formatNumber(result.annualKm)} กม./ปี ค่าไฟแบบชาร์จบ้านช่วง TOU อยู่ที่ ${THB(result.energyYear)} ต่อปี แต่ถ้าพึ่งตู้สาธารณะ 100% จะอยู่ที่ ${THB(cheapRun.energyYear)} ต่อปี ต่างกัน ${THB(Math.max(0, cheapRun.energyYear - result.energyYear))} ต่อปี ซึ่งกดผลตอบแทนของ EV มือสองลง`,
+      },
+    ];
+
+    const relatedTools = [
+      {
+        href: '/guides/used-ev-buying-guide/',
+        title: 'เช็กลิสต์ 10 ข้อก่อนซื้อ EV มือสอง',
+        copy: 'วิธีวัด SoH จริงด้วย OBD วารันตีแบตโอนได้ไหม และราคาที่ควรจ่ายตามค่าเสื่อม',
+      },
+      {
+        href: '/dc-charge/',
+        title: 'เทียบค่าชาร์จ DC 6 เครือข่าย',
+        copy: 'ถ้าต้องพึ่งตู้สาธารณะ ดูว่าค่ายไหนถูกที่สุดและจ่ายต่อครั้งเท่าไร',
+      },
+    ];
+
+    const body = `
+<section class="hero">
+  <div class="container">
+    <div class="hero-split">
+      <div class="hero-copy">
+        <p class="eyebrow">เครื่องมือ 5 · EV มือสองและสุขภาพแบต</p>
+        <h1>EV มือสองคุ้มไหม? <span>คำนวณจาก SoH ราคาที่ขอ และวารันตีที่เหลือ</span></h1>
+        <p class="lead">ใส่ราคาที่ประกาศขายกับ SoH จริงของรถ แล้วเทียบต้นทุนสุทธิ ${result.years} ปีกับป้ายแดงรุ่นเดียวกันและรถน้ำมัน/ไฮบริดที่คุณกำลังดูอยู่ — คิดค่าเสื่อม ค่าไฟ ประกัน ภาษี และเผื่อความเสี่ยงแบตเมื่อพ้นวารันตี</p>
+        <div class="hero-meta">
+          <span class="pill">SoH ${formatNumber(result.soh)}% = ${formatNumber(result.realRangeKm)} กม.</span>
+          <span class="pill">ต้นทุนสุทธิ ${result.years} ปี ${THB(result.used.total)}</span>
+          <span class="pill">เทียบ ${esc(ice.name)}</span>
+          <span class="pill">อ้างอิง ${esc(META.updated)}</span>
+        </div>
+      </div>
+      ${ui.heroImage(EDITORIAL_IMAGES.usedEv)}
+    </div>
+  </div>
+</section>
+
+<section class="section" id="calculator">
+  <div class="container">
+    <div class="calc-layout">
+      <aside class="calc-form-col">
+        <div class="card calc-panel">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">ข้อมูลรถคันที่คุณกำลังดู</h2>
+              <p class="card-sub">ตัวเลขทุกช่องเปลี่ยนผลลัพธ์ทันที — ไม่ต้องกดคำนวณ</p>
+            </div>
+          </div>
+          <form class="stack" data-used-form>
+            <div class="field">
+              <label class="label" for="used-ev">รุ่น EV มือสอง</label>
+              <select id="used-ev">
+                ${EVS.map((v) => `<option value="${esc(v.slug)}"${v.slug === ev.slug ? ' selected' : ''}>${esc(v.name)} — ป้ายแดง ${THB(v.price)}</option>`).join('\n                ')}
+              </select>
+            </div>
+            <div class="field">
+              <label class="label" for="used-price">ราคาที่ประกาศขาย (บาท)</label>
+              <input type="number" id="used-price" min="0" step="1000" inputmode="numeric" value="${formatNumber(result.askingPrice)}">
+              <span class="field-hint">ค่าเริ่มต้น ${USED_EV_DEFAULTS.askingPricePct}% ของราคาป้ายแดง (${THB(result.newPrice)}) — ปรับตามประกาศจริง</span>
+            </div>
+            <div class="field">
+              <label class="label" for="used-soh">สุขภาพแบต SoH <output id="used-soh-out" for="used-soh">${formatNumber(result.soh)}%</output></label>
+              <input type="range" id="used-soh" min="50" max="100" step="1" value="${formatNumber(result.soh)}" data-suffix="%">
+              <span class="field-hint">ต่ำกว่า 85% ถือว่าเริ่มเสี่ยง · 80% ลงไปควรต่อรองราคาหรือเดินหนี</span>
+            </div>
+            <div class="field-grid">
+              <div class="field">
+                <label class="label" for="used-age">อายุรถ (ปี)</label>
+                <input type="number" id="used-age" min="0" max="15" step="1" inputmode="numeric" value="${formatNumber(result.ageYears)}">
+              </div>
+              <div class="field">
+                <label class="label" for="used-warranty">วารันตีแบตที่เหลือ (ปี)</label>
+                <input type="number" id="used-warranty" min="0" max="12" step="1" inputmode="numeric" value="${formatNumber(result.warrantyYears)}">
+              </div>
+            </div>
+            <div class="field">
+              <label class="label" for="used-km">ระยะทางที่ใช้ต่อปี <output id="used-km-out" for="used-km">${km(result.annualKm)} กม./ปี</output></label>
+              <input type="range" id="used-km" min="5000" max="60000" step="1000" value="${formatNumber(result.annualKm)}" data-suffix="กม./ปี">
+            </div>
+            <div class="field">
+              <label class="label" for="used-ice">เทียบกับรถน้ำมัน / ไฮบริด</label>
+              <select id="used-ice">
+                ${ICES.map((v) => `<option value="${esc(v.slug)}"${v.slug === ice.slug ? ' selected' : ''}>${esc(v.name)} — ${THB(v.price)}</option>`).join('\n                ')}
+              </select>
+            </div>
+            <div class="field">
+              <span class="label">การชาร์จที่ทำได้จริง</span>
+              <div class="segmented" data-used-lifestyle role="radiogroup" aria-label="รูปแบบการชาร์จ">
+                <label><input type="radio" name="used-lifestyle" value="house-tou" checked><span>บ้าน + TOU</span></label>
+                <label><input type="radio" name="used-lifestyle" value="house-normal"><span>บ้าน มิเตอร์ปกติ</span></label>
+                <label><input type="radio" name="used-lifestyle" value="condo"><span>คอนโด / DC</span></label>
+              </div>
+              <span class="field-hint">ชาร์จที่บ้านช่วง TOU ถูกที่สุด · คอนโดที่พึ่ง DC 100% จะกดผลตอบแทนลงมาก</span>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" type="button" data-share>คัดลอกลิงก์ผลคำนวณ</button>
+              <button class="btn btn-ghost" type="button" data-print>พิมพ์ / บันทึก PDF</button>
+            </div>
+          </form>
+        </div>
+      </aside>
+      <div class="stack calc-result-col">
+        <div class="verdict ${result.verdict.tone}" id="used-verdict">${usedEvVerdictInner(result)}</div>
+        <div class="card">
+          <div class="kpi-grid" id="used-kpis" style="margin-top:0">${usedEvKpis(result)}</div>
+        </div>
+        <div class="card" id="used-table">${usedEvTable(result)}</div>
+        ${ui.adSlot()}
+      </div>
+    </div>
+
+    <div class="grid two" style="margin-top:1.4rem">
+      <div class="card">
+        <h2 class="card-title">อ่านผลลัพธ์อย่างไรไม่ให้หลง</h2>
+        <ul class="assumption-list">
+          <li><strong>ระยะจริง</strong> คือระยะทางที่ใช้ได้จริงคูณ SoH — แบตเหลือ ${formatNumber(result.soh)}% ก็วิ่งได้ประมาณ ${formatNumber(result.realRangeKm)} กม. จาก ${formatNumber(result.newRangeKm)} กม.</li>
+          <li><strong>ค่าเสื่อม</strong> คิดจากเงินที่จ่ายวันนี้ลบมูลค่าขายต่อของรถอายุ ${formatNumber(result.ageYears + result.years, 0)} ปี ไม่ใช่ราคาป้ายแดง</li>
+          <li><strong>ความเสี่ยงแบต</strong> จะถูกเผื่อเป็นเงินเฉพาะเมื่อ SoH ต่ำกว่า 85% หรือวารันตีเหลือไม่ครบ ${result.years} ปี</li>
+          <li><strong>ต้นทุนสุทธิ</strong> คือผลรวมทุกก้อน รวมค่า wallbox และเงินเผื่อความเสี่ยง — ตัวเลขนี้เทียบกับป้ายแดงและรถน้ำมันได้ตรง ๆ</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2 class="card-title">เช็กลิสต์ก่อนจ่ายเงิน</h2>
+        <ul class="assumption-list">
+          <li>ขอดูรายงาน SoH จากศูนย์หรือ OBD2 ไม่ใช่ภาพหน้าจอจากแอปเจ้าของ</li>
+          <li>ทดลองชาร์จ DC จริง 20→80% แล้วจับเวลาเทียบกับ ${formatNumber(result.dcChargingKw)} kW ของรุ่นนี้</li>
+          <li>ตรวจว่าเล่มทะเบียนโอนแล้วและใบรับประกันแบตเดิมยังอยู่</li>
+          <li>ถามราคาเปลี่ยนแพ็คแบตที่ศูนย์ และตรวจว่าเหลือวารันตีกี่ปีจริง</li>
+        </ul>
+        <p class="panel-note"><a href="${link('/guides/used-ev-buying-guide/')}">อ่านเช็กลิสต์ 10 ข้อฉบับเต็มก่อนซื้อ EV มือสอง</a></p>
+        ${ui.decisionLinks(['evInsurance', 'carLoan', 'wallboxAffiliate'], relatedTools)}
+      </div>
+    </div>
+
+    <div class="card faq" style="margin-top:1.4rem">
+      <h2 class="card-title">คำถามที่พบบ่อย: EV มือสองและสุขภาพแบต</h2>
+      ${faqs
+        .map(
+          (item, index) => `<details${index === 0 ? ' open' : ''}>
+        <summary>${esc(item.q)}</summary>
+        <p>${esc(item.a)}</p>
+      </details>`,
+        )
+        .join('\n      ')}
+      <p class="panel-note">อ่านต่อ: <a href="${link('/guides/used-ev-buying-guide/')}">คู่มือซื้อ EV มือสอง ตรวจ SoH และวารันตี</a> · <a href="${link('/')}">เครื่องคำนวณต้นทุนรวม EV vs น้ำมัน</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="section tight">
+  <div class="container">
+    <div class="section-head">
+      <h2>เครื่องมือที่ใช้คู่กัน</h2>
+      <a href="${link('/guides/')}">คู่มือทั้งหมด</a>
+    </div>
+    ${ui.toolLinks(relatedTools)}
+  </div>
+</section>`;
+
+    return ui.layout({
+      title: `EV มือสองคุ้มไหม? คำนวณ SoH แบตและราคาที่ควรจ่าย | ${SITE_NAME}`,
+      description: truncate(
+        `คำนวณ EV มือสองเทียบป้ายแดงและรถน้ำมัน 5 ปี จากราคาที่ประกาศขาย SoH จริง อายุรถ และวารันตีแบตที่เหลือ พร้อมเผื่อความเสี่ยงแบตและเช็กลิสต์ก่อนซื้อ`,
+      ),
+      path: '/used-ev/',
+      page: 'used-ev',
+      image: EDITORIAL_IMAGES.usedEv,
+      bodyAttrs: ` data-default-ev="${esc(ev.slug)}" data-default-ice="${esc(ice.slug)}"`,
+      scripts: ui.PAGE_SCRIPTS,
+      jsonld: jsonLd(
+        {
+          '@type': 'WebApplication',
+          name: `เครื่องคำนวณ EV มือสองและสุขภาพแบต (SoH) | ${SITE_NAME}`,
+          url: `${SITE_BASE}/used-ev/`,
+          applicationCategory: 'FinanceApplication',
+          operatingSystem: 'Web',
+          inLanguage: 'th',
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'THB' },
+          description:
+            'เปรียบเทียบต้นทุน EV มือสองกับรถใหม่และรถน้ำมัน/ไฮบริด โดยปรับ SoH อายุรถ วารันตีแบตที่เหลือ และระยะทางต่อปี',
+        },
+        {
+          '@type': 'FAQPage',
+          mainEntity: faqs.map((item) => ({
+            '@type': 'Question',
+            name: item.q,
+            acceptedAnswer: { '@type': 'Answer', text: item.a },
+          })),
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'หน้าแรก', item: `${SITE_BASE}/` },
+            { '@type': 'ListItem', position: 2, name: 'EV มือสอง + SoH', item: `${SITE_BASE}/used-ev/` },
+          ],
+        },
+      ),
+      body,
+    });
+  }
+
+  return { home, charging, solar, dcCharge, usedEv, compareIndex, compareDetail };
 }

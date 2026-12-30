@@ -15,6 +15,13 @@ import {
   isHybridVehicle,
   hevSuggestion,
   lifestyleFor,
+  calculateDcNetworks,
+  calculateUsedEvTco,
+  DC_NETWORKS,
+  DC_PERIODS,
+  USED_EV_DEFAULTS,
+  BATTERY,
+  USED_EV_VERDICTS,
   formatNumber,
   formatThb,
   formatMonths,
@@ -962,5 +969,321 @@ test('hevSuggestion points at the closest-priced hybrid, never at the car itself
     if (isHybridVehicle(ice)) continue;
     const suggestion = hevSuggestion(data.ices, ice);
     assert.ok(suggestion && suggestion.slug !== ice.slug, `${ice.slug} needs a hybrid suggestion`);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 2 — DC charging network comparator                         */
+/* ------------------------------------------------------------------ */
+
+const dcSpec = { batteryKwh: 50, dcChargingKw: 50, efficiencyKwhPer100km: 16, startSoc: 20, targetSoc: 80 };
+
+test('DC_NETWORKS lists the six Thai networks with peak and off-peak rates', () => {
+  assert.equal(DC_NETWORKS.length, 6);
+  const names = DC_NETWORKS.map((network) => network.name);
+  for (const expected of [
+    'PTT EV Station PluZ',
+    'PEA VOLTA',
+    'Elexa',
+    'ReverSharger',
+    'Tesla Supercharger',
+    'EA Anywhere',
+  ]) {
+    assert.ok(names.includes(expected), `missing network ${expected}`);
+  }
+  const keys = DC_NETWORKS.map((network) => network.key);
+  assert.equal(new Set(keys).size, keys.length, 'network keys must be unique');
+  DC_NETWORKS.forEach((network) => {
+    assert.ok(network.peakRate > 0, `${network.name} needs a peak rate`);
+    assert.ok(network.offPeakRate > 0, `${network.name} needs an off-peak rate`);
+    assert.ok(
+      network.peakRate >= network.offPeakRate,
+      `${network.name} must not be cheaper at peak`,
+    );
+    assert.ok(network.maxKw > 0 && network.note.length > 10);
+  });
+  assert.deepEqual(
+    DC_PERIODS.map((period) => period.key),
+    ['peak', 'offpeak'],
+  );
+});
+
+test('calculateDcNetworks ranks every network cheapest first with one winner', () => {
+  const r = calculateDcNetworks({ ...dcSpec, period: 'peak' });
+  assert.equal(r.networks.length, DC_NETWORKS.length);
+  assert.equal(r.networkCount, DC_NETWORKS.length);
+  r.networks.forEach((network, index) => {
+    assert.equal(network.rank, index + 1);
+    assert.ok(network.name.length > 0);
+    assert.ok(network.operator.length > 0);
+    assert.ok(network.power.length > 0);
+  });
+  for (let i = 1; i < r.networks.length; i += 1) {
+    assert.ok(
+      r.networks[i].cost >= r.networks[i - 1].cost,
+      'networks must be sorted from cheapest to most expensive',
+    );
+  }
+  assert.equal(r.networks.filter((network) => network.isCheapest).length, 1);
+  assert.equal(r.networks[0].isCheapest, true);
+  assert.equal(r.cheapest.key, r.networks[0].key);
+  assert.equal(r.priciest.key, r.networks[r.networks.length - 1].key);
+  assert.equal(r.cheapestName, r.cheapest.name);
+  assert.ok(r.spread >= 0);
+  assert.equal(r.spread, r.priciest.cost - r.cheapest.cost);
+});
+
+test('DC energy adds the ~8% charging loss on top of what reaches the battery', () => {
+  const r = calculateDcNetworks(dcSpec);
+  assert.equal(r.energyToBatteryKwh, 30, '50 kWh x 60% = 30 kWh into the battery');
+  assert.ok(Math.abs(r.energyFromGridKwh - 30 / 0.92) < 0.1, 'billed energy must include the loss');
+  assert.ok(Math.abs(r.lossKwh - (r.energyFromGridKwh - r.energyToBatteryKwh)) < 0.2);
+  assert.equal(r.lossPct, 8);
+  r.networks.forEach((network) => {
+    assert.ok(
+      Math.abs(network.cost - r.energyFromGridKwh * network.rate) <= 1,
+      `${network.name} must be billed on the metered kWh`,
+    );
+    assert.ok(network.cost > 0 && network.costPerKm > 0);
+  });
+  assert.ok(r.chargeKm > 0);
+});
+
+test('DC peak rates cost more than off-peak for every network', () => {
+  const peak = calculateDcNetworks({ ...dcSpec, period: 'peak' });
+  const off = calculateDcNetworks({ ...dcSpec, period: 'offpeak' });
+  assert.equal(peak.period, 'peak');
+  assert.equal(off.period, 'offpeak');
+  assert.ok(peak.periodLabel !== off.periodLabel);
+
+  DC_NETWORKS.forEach((definition) => {
+    const p = peak.networks.find((network) => network.key === definition.key);
+    const o = off.networks.find((network) => network.key === definition.key);
+    assert.ok(p.rate >= o.rate, `${definition.name} peak rate must not be lower`);
+    assert.ok(p.cost >= o.cost, `${definition.name} peak session must not be cheaper`);
+    assert.equal(p.peakRate, definition.peakRate);
+    assert.equal(p.offPeakRate, definition.offPeakRate);
+  });
+  assert.ok(off.cheapest.cost <= peak.cheapest.cost);
+  assert.ok(off.priciest.cost <= peak.priciest.cost);
+});
+
+test("DC charging time is capped by the car's own DC rating, not the stall", () => {
+  const slow = calculateDcNetworks({ ...dcSpec, dcChargingKw: 50 });
+  const fast = calculateDcNetworks({ ...dcSpec, dcChargingKw: 250 });
+  assert.equal(new Set(slow.networks.map((network) => network.minutes)).size, 1);
+  const teslaSlow = slow.networks.find((network) => network.key === 'tesla');
+  const teslaFast = fast.networks.find((network) => network.key === 'tesla');
+  assert.ok(teslaFast.minutes < teslaSlow.minutes, 'a 250 kW car charges faster at a 250 kW stall');
+  assert.ok(teslaFast.minutes >= 5);
+  assert.ok(slow.networks.every((network) => network.minutes >= 5));
+});
+
+test('calculateDcNetworks normalises reversed SoC values and survives empty inputs', () => {
+  const reversed = calculateDcNetworks({ ...dcSpec, startSoc: 90, targetSoc: 10 });
+  assert.equal(reversed.startSoc, 10);
+  assert.equal(reversed.targetSoc, 90);
+  assert.equal(reversed.socDelta, 80);
+  assertCleanNumbers(reversed, 'dc-reversed');
+
+  const zero = calculateDcNetworks({ batteryKwh: 0, dcChargingKw: 0, startSoc: 20, targetSoc: 80 });
+  assert.equal(zero.energyToBatteryKwh, 0);
+  assert.equal(zero.energyFromGridKwh, 0);
+  assert.equal(zero.chargeKm, 0);
+  zero.networks.forEach((network) => {
+    assert.equal(network.cost, 0);
+    assert.equal(network.costPerKm, 0);
+    assert.equal(network.minutes, 0);
+  });
+  assertCleanNumbers(zero, 'dc-zero');
+});
+
+test('calculateDcNetworks accepts a custom network list', () => {
+  const custom = calculateDcNetworks({
+    ...dcSpec,
+    networks: [
+      { key: 'cheap', name: 'Cheap Co', operator: 'A', power: '50 kW', maxKw: 50, peakRate: 5, offPeakRate: 4 },
+      { key: 'dear', name: 'Dear Co', operator: 'B', power: '100 kW', maxKw: 100, peakRate: 9, offPeakRate: 8 },
+    ],
+  });
+  assert.equal(custom.networks.length, 2);
+  assert.equal(custom.cheapest.key, 'cheap');
+  assert.equal(custom.priciest.key, 'dear');
+  assert.ok(
+    custom.networks[1].cost > custom.networks[0].cost,
+    'the dearer network must cost more',
+  );
+});
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 2 — used EV & battery SoH calculator                       */
+/* ------------------------------------------------------------------ */
+
+test('calculateUsedEvTco defaults to a 68% asking price and a 5-year horizon', () => {
+  const r = calculateUsedEvTco({ ev: evSpec, ice: iceSpec });
+  assert.equal(r.years, 5);
+  assert.equal(r.years, USED_EV_DEFAULTS.years);
+  assert.equal(r.soh, USED_EV_DEFAULTS.soh);
+  assert.equal(r.askingPrice, Math.round((evSpec.price * 68) / 100));
+  assert.equal(r.askingPricePct, 68);
+  assert.equal(r.newPrice, evSpec.price);
+  assert.equal(r.annualKm, 15000);
+});
+
+test('the used asking price is clamped to the new-car price', () => {
+  const r = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, askingPrice: evSpec.price * 3 });
+  assert.equal(r.askingPrice, evSpec.price);
+  const cheap = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, askingPrice: 250000 });
+  assert.equal(cheap.askingPrice, 250000);
+});
+
+test('SoH scales the real-world range down from the new-car figure', () => {
+  const baseRange = evRealWorldRangeKm(evSpec);
+  const r = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, soh: 80 });
+  assert.equal(r.newRangeKm, baseRange);
+  assert.equal(r.realRangeKm, Math.round((baseRange * 80) / 100));
+  assert.equal(r.rangeLossKm, baseRange - r.realRangeKm);
+  assert.ok(r.rangeLossKm > 0);
+
+  const healthy = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, soh: 100 });
+  assert.equal(healthy.realRangeKm, baseRange);
+  assert.equal(healthy.rangeLossKm, 0);
+});
+
+test('battery risk is priced only when out of warranty or below 85% SoH', () => {
+  const covered = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, soh: 92, warrantyYears: 6 });
+  assert.equal(covered.battery.covered, true);
+  assert.equal(covered.battery.applies, false);
+  assert.equal(covered.battery.buffer, 0);
+  assert.equal(covered.battery.riskProbabilityPct, 0);
+
+  const lowSoh = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, soh: 80, warrantyYears: 6 });
+  assert.equal(lowSoh.battery.lowSoh, true);
+  assert.equal(lowSoh.battery.applies, true);
+  assert.ok(lowSoh.battery.buffer > 0);
+  assert.equal(lowSoh.battery.exposureYears, 0);
+
+  const shortWarranty = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, soh: 92, warrantyYears: 2 });
+  assert.equal(shortWarranty.battery.outOfWarranty, true);
+  assert.equal(shortWarranty.battery.exposureYears, 3);
+  assert.ok(shortWarranty.battery.buffer > 0);
+
+  const worst = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, soh: 75, warrantyYears: 1 });
+  assert.ok(worst.battery.buffer > shortWarranty.battery.buffer);
+  assert.equal(worst.battery.replacementCost, evSpec.batteryKwh * BATTERY.costPerKwh);
+  assert.ok(worst.battery.riskProbabilityPct <= 70);
+  assert.equal(worst.verdict.code, 'risk');
+  assert.equal(worst.verdict.label, USED_EV_VERDICTS.risk);
+});
+
+test('the battery buffer lands inside the five-year used-car total', () => {
+  const r = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, soh: 78, warrantyYears: 1 });
+  const parts =
+    r.used.depreciation +
+    r.used.energy +
+    r.used.maintenance +
+    r.used.insurance +
+    r.used.roadTax +
+    r.used.install +
+    r.used.batteryBuffer;
+  assert.equal(r.used.total, parts);
+  assert.equal(r.used.batteryBuffer, r.battery.buffer);
+  assert.ok(r.used.batteryBuffer > 0);
+  assert.ok(r.used.total > r.used.depreciation);
+});
+
+test('used, brand new and ICE columns all add up and answer the comparison', () => {
+  const r = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, soh: 92, warrantyYears: 6 });
+  ['used', 'new', 'ice'].forEach((key) => {
+    const column = r[key];
+    const parts =
+      column.depreciation +
+      column.energy +
+      column.maintenance +
+      column.insurance +
+      column.roadTax +
+      column.install +
+      column.batteryBuffer;
+    assert.equal(column.total, parts, `${key} total must equal its parts`);
+    assert.ok(column.total > 0);
+    assert.ok(column.perMonth > 0);
+    assert.ok(column.costPerKm > 0);
+  });
+  assert.equal(r.differenceVsNew, r.new.total - r.used.total);
+  assert.equal(r.differenceVsIce, r.ice.total - r.used.total);
+  assert.equal(r.cheapestKey, 'used');
+  assert.equal(r.verdict.code, 'used');
+  assert.equal(r.verdict.label, USED_EV_VERDICTS.used);
+  assert.equal(r.verdict.reasons.length, 3);
+  r.verdict.reasons.forEach((reason) => assert.ok(reason.length > 20));
+});
+
+test('a used EV can lose to the cheaper benchmark, flipping the verdict', () => {
+  const r = calculateUsedEvTco({
+    ev: evSpec,
+    ice: iceSpec,
+    askingPrice: evSpec.price,
+    soh: 95,
+    warrantyYears: 8,
+    annualKm: 5000,
+    lifestyle: 'condo',
+  });
+  assert.equal(r.cheapestKey, 'ice');
+  assert.equal(r.verdict.code, 'new');
+  assert.equal(r.verdict.label, USED_EV_VERDICTS.new);
+  assert.ok(r.differenceVsNew < 0, 'the used car is dearer than a brand new one here');
+  assert.ok(r.verdict.summary.includes(iceSpec.name));
+});
+
+test('charging lifestyle moves the used EV energy bill and setup cost', () => {
+  const home = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, lifestyle: 'house-tou' });
+  const normal = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, lifestyle: 'house-normal' });
+  const condo = calculateUsedEvTco({ ev: evSpec, ice: iceSpec, lifestyle: 'condo' });
+  assert.ok(home.energyYear < normal.energyYear, 'TOU must beat the normal meter');
+  assert.ok(normal.energyYear < condo.energyYear, 'public DC must be the dearest');
+  assert.ok(condo.used.total > home.used.total);
+  assert.equal(home.homeSetupCost, lifestyleFor('house-tou').homeSetupCost);
+  assert.equal(condo.homeSetupCost, 0);
+  assert.equal(condo.lifestyle.key, 'condo');
+});
+
+test('used EV insurance scales with the price actually paid', () => {
+  const r = calculateUsedEvTco({ ev: evSpec, ice: iceSpec });
+  assert.ok(r.used.insurancePerYear < r.new.insurancePerYear);
+  assert.ok(r.used.insurancePerYear > 0);
+  assert.ok(r.used.maintenancePerYear >= evSpec.maintenanceYear, 'older cars cost a little more to keep');
+});
+
+test('both new calculators stay JSON-safe across a realistic input matrix', () => {
+  for (const soh of [60, 75, 85, 92, 100]) {
+    for (const warranty of [0, 2, 6]) {
+      const r = calculateUsedEvTco({
+        ev: evSpec,
+        ice: iceSpec,
+        soh,
+        warrantyYears: warranty,
+        annualKm: 20000,
+        ageYears: 4,
+      });
+      assertCleanNumbers(r, `used-${soh}-${warranty}`);
+      assert.ok(r.used.total > 0);
+      assert.ok(['used', 'new', 'risk'].includes(r.verdict.code));
+    }
+  }
+  for (const [from, to] of [
+    [0, 100],
+    [20, 80],
+    [80, 20],
+    [50, 50],
+  ]) {
+    const r = calculateDcNetworks({
+      batteryKwh: 77,
+      dcChargingKw: 150,
+      startSoc: from,
+      targetSoc: to,
+      period: to > from ? 'offpeak' : 'peak',
+    });
+    assertCleanNumbers(r, `dc-${from}-${to}`);
+    assert.equal(r.networks.length, DC_NETWORKS.length);
   }
 });

@@ -4,6 +4,8 @@
   "basePath": "/ev-solar-thai",
   "siteTagline": "คำนวณต้นทุนรถ EV ค่าไฟโซลาร์ และจุดคุ้มทุนจริงในไทย",
   "adsenseClient": "",
+  "googleSiteVerification": "",
+  "gaMeasurementId": "",
   "adsenseSlots": {
     "inArticle": "",
     "footer": ""

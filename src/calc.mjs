@@ -1220,3 +1220,516 @@ export function calcSolarRoi(params = {}) {
     years,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* 5) DC charging network comparator                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Thai DC fast-charging networks (v4 Wave 2).
+ *
+ * Rates are the sticker / in-app range at the end of 2026, in baht per kWh,
+ * split the way operators actually price them: weekday 09:00–22:00 (peak,
+ * the same window the utility charges on-peak) and everything else
+ * (off-peak nights plus weekends). Every figure is an approximation for
+ * comparison — promos move every quarter, some stations add an idle fee, and
+ * membership discounts are not modelled.
+ */
+export const DC_NETWORKS = Object.freeze([
+  Object.freeze({
+    key: 'pluz',
+    name: 'PTT EV Station PluZ',
+    operator: 'OR (ปตท.)',
+    power: '50–200 kW',
+    maxKw: 200,
+    peakRate: 7.5,
+    offPeakRate: 7.0,
+    note: 'จุดชาร์จมากที่สุดตามปั๊มน้ำมัน เหมาะกับทริปต่างจังหวัด',
+  }),
+  Object.freeze({
+    key: 'volta',
+    name: 'PEA VOLTA',
+    operator: 'การไฟฟ้าส่วนภูมิภาค (PEA)',
+    power: '50–150 kW',
+    maxKw: 150,
+    peakRate: 7.5,
+    offPeakRate: 6.5,
+    note: 'ครอบคลุมหัวเมืองใหญ่และทางหลวงสายหลัก ราคากลางคืนถูกที่สุด',
+  }),
+  Object.freeze({
+    key: 'elexa',
+    name: 'Elexa',
+    operator: 'การไฟฟ้านครหลวง (MEA)',
+    power: '50–120 kW',
+    maxKw: 120,
+    peakRate: 7.5,
+    offPeakRate: 6.5,
+    note: 'เน้นกรุงเทพฯ ปริมณฑล และมีเรตกลางคืนถูกกว่าเวลากลางวัน',
+  }),
+  Object.freeze({
+    key: 'rever',
+    name: 'ReverSharger',
+    operator: 'Rever Automotive (BYD)',
+    power: '60–120 kW',
+    maxKw: 120,
+    peakRate: 7.5,
+    offPeakRate: 7.0,
+    note: 'รถยี่ห้ออื่นชาร์จได้ แต่มักมีโปรเฉพาะเจ้าของ BYD',
+  }),
+  Object.freeze({
+    key: 'tesla',
+    name: 'Tesla Supercharger',
+    operator: 'Tesla',
+    power: '120–250 kW',
+    maxKw: 250,
+    peakRate: 9.0,
+    offPeakRate: 8.5,
+    note: 'กำลังไฟสูงที่สุดและค่าไฟแพงที่สุด จำนวนจุดยังน้อย',
+  }),
+  Object.freeze({
+    key: 'ea',
+    name: 'EA Anywhere',
+    operator: 'Energy Absolute',
+    power: '50–120 kW',
+    maxKw: 120,
+    peakRate: 8.5,
+    offPeakRate: 7.5,
+    note: 'หัวชาร์จต่อสถานีเยอะ ช่วยลดคิวช่วงวันหยุดยาว',
+  }),
+]);
+
+/** ~8% is lost between the charger and the battery on a DC session. */
+export const DC_CHARGE_LOSS = 0.08;
+/** A 20→80% window rarely delivers the stall's full rating: taper + thermal. */
+export const DC_TAPER_FACTOR = 0.75;
+
+export const DC_PERIODS = Object.freeze([
+  Object.freeze({
+    key: 'peak',
+    label: 'Peak',
+    detail: 'จ.–ศ. 09:00–22:00',
+    note: 'ตรงกับช่วง On-Peak ของการไฟฟ้า ตู้ตามห้างและสถานีในเมืองคิดเรตนี้',
+  }),
+  Object.freeze({
+    key: 'offpeak',
+    label: 'Off-Peak',
+    detail: 'จ.–ศ. 22:00–09:00 + เสาร์–อาทิตย์ทั้งวัน',
+    note: 'ชาร์จข้ามคืนหรือวันหยุด หลายค่ายลดเรตลง 0.50–1.00 บาท/หน่วย',
+  }),
+]);
+
+/** Resolve a network by key, falling back to the first entry. */
+export function dcNetworkFor(key) {
+  return DC_NETWORKS.find((network) => network.key === key) || DC_NETWORKS[0];
+}
+
+/** Resolve a tariff period by key, falling back to peak. */
+export function dcPeriodFor(key) {
+  return DC_PERIODS.find((period) => period.key === key) || DC_PERIODS[0];
+}
+
+/**
+ * Price one DC charging session (start SoC → target SoC) across every Thai
+ * network, ranked cheapest first.
+ *
+ * Energy is billed at the meter, so the ~8% loss is added on top of what
+ * reaches the battery: `energyFromGrid = energyToBattery / (1 - loss)`.
+ * Charging minutes use the car's own DC rating capped by the stall, times the
+ * taper factor, so a 50 kW car never "charges faster" at a 250 kW stall.
+ *
+ * @param {Object} params
+ * @param {number} [params.batteryKwh=45]              ความจุแบต (kWh)
+ * @param {number} [params.dcChargingKw=60]            กำลังชาร์จ DC สูงสุดของรถ
+ * @param {number} [params.efficiencyKwhPer100km=16]   อัตราสิ้นเปลืองจริง
+ * @param {number} [params.startSoc=20]                SoC เริ่มต้น (%)
+ * @param {number} [params.targetSoc=80]               SoC เป้าหมาย (%)
+ * @param {"peak"|"offpeak"} [params.period="peak"]
+ * @param {number} [params.loss=0.08]                  สูญเสียตอนชาร์จ DC (สัดส่วน)
+ * @param {Array} [params.networks]                    override the network list
+ */
+export function calculateDcNetworks(params = {}) {
+  const batteryKwh = clamp(num(params.batteryKwh, 45), 0, 250);
+  const dcChargingKw = clamp(num(params.dcChargingKw, 60), 0, 500);
+  const efficiency =
+    num(params.efficiencyKwhPer100km, 16) > 0 ? num(params.efficiencyKwhPer100km, 16) : 16;
+  const startSoc = clamp(num(params.startSoc, 20), 0, 100);
+  const targetSoc = clamp(num(params.targetSoc, 80), 0, 100);
+  const fromSoc = Math.min(startSoc, targetSoc);
+  const toSoc = Math.max(startSoc, targetSoc);
+  const socDelta = toSoc - fromSoc;
+  const period = dcPeriodFor(params.period).key;
+  const loss = clamp(num(params.loss, DC_CHARGE_LOSS), 0, 0.5);
+
+  const energyToBatteryKwh = round((batteryKwh * socDelta) / 100, 1);
+  const energyFromGridKwh = round(energyToBatteryKwh / (1 - loss), 1);
+  const lossKwh = round(energyFromGridKwh - energyToBatteryKwh, 1);
+  const chargeKm = round((energyToBatteryKwh / efficiency) * 100, 0);
+
+  const list = Array.isArray(params.networks) && params.networks.length
+    ? params.networks
+    : DC_NETWORKS;
+
+  const networks = list
+    .map((network) => {
+      const rate = round(
+        period === 'offpeak'
+          ? num(network.offPeakRate, TARIFFS.publicDc)
+          : num(network.peakRate, TARIFFS.publicDc),
+        2,
+      );
+      const stallKw = clamp(num(network.maxKw, dcChargingKw), 1, 500);
+      const effectiveKw = Math.min(dcChargingKw, stallKw) * DC_TAPER_FACTOR;
+      const minutes =
+        energyToBatteryKwh <= 0 || effectiveKw <= 0
+          ? 0
+          : Math.max(5, Math.round((energyToBatteryKwh / effectiveKw) * 60));
+      const cost = round(energyFromGridKwh * rate, 0);
+      return {
+        key: String(network.key || network.name || ''),
+        name: String(network.name || ''),
+        operator: String(network.operator || ''),
+        power: String(network.power || ''),
+        maxKw: round(stallKw, 0),
+        peakRate: round(num(network.peakRate, TARIFFS.publicDc), 2),
+        offPeakRate: round(num(network.offPeakRate, TARIFFS.publicDc), 2),
+        rate,
+        cost,
+        costPerKm: chargeKm > 0 ? round(cost / chargeKm, 2) : 0,
+        minutes,
+        note: String(network.note || ''),
+      };
+    })
+    .sort((a, b) => a.cost - b.cost || a.rate - b.rate || a.name.localeCompare(b.name))
+    .map((network, index) => ({
+      ...network,
+      rank: index + 1,
+      isCheapest: index === 0,
+    }));
+
+  const cheapest = networks[0] || null;
+  const priciest = networks[networks.length - 1] || null;
+  const spread = cheapest && priciest ? round(priciest.cost - cheapest.cost, 0) : 0;
+  const periodDef = dcPeriodFor(period);
+
+  return {
+    batteryKwh: round(batteryKwh, 1),
+    dcChargingKw: round(dcChargingKw, 0),
+    efficiencyKwhPer100km: round(efficiency, 1),
+    startSoc: round(fromSoc, 0),
+    targetSoc: round(toSoc, 0),
+    socDelta: round(socDelta, 0),
+    period,
+    periodLabel: periodDef.label,
+    periodDetail: periodDef.detail,
+    periodNote: periodDef.note,
+    lossPct: round(loss * 100, 0),
+    energyToBatteryKwh,
+    energyFromGridKwh,
+    lossKwh,
+    chargeKm,
+    networks,
+    networkCount: networks.length,
+    cheapest,
+    priciest,
+    spread,
+    cheapestName: cheapest?.name || '',
+    priciestName: priciest?.name || '',
+    tariffNote:
+      'ราคาต่อหน่วยเป็นค่าประมาณปลายปี 2026 จากราคาหน้าตู้และในแอป — แต่ละค่ายปรับตามพื้นที่ โปรสมาชิก และช่วงเวลา ตรวจในแอปก่อนชาร์จทุกครั้ง',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 6) Used EV & battery SoH value calculator                          */
+/* ------------------------------------------------------------------ */
+
+export const USED_EV_DEFAULTS = Object.freeze({
+  askingPricePct: 68, // % ของราคาป้ายแดง
+  soh: 92,
+  ageYears: 2,
+  warrantyYears: 6,
+  annualKm: 15000,
+  years: 5,
+});
+
+/** Battery replacement economics used for the out-of-warranty risk buffer. */
+export const BATTERY = Object.freeze({
+  costPerKwh: 6000, // ฿/kWh เมื่อเปลี่ยนแพ็คที่ศูนย์บริการในไทย
+  lowSohPct: 85,
+  baseRisk: 0.06,
+  exposureRiskPerYear: 0.06,
+  sohRiskStep: 0.02,
+  sohRiskAnchorPct: 88,
+  maxRisk: 0.7,
+});
+
+export const USED_EV_VERDICTS = Object.freeze({
+  used: 'มือสองคุ้มกว่า',
+  new: 'ป้ายแดงคุ้มกว่า',
+  risk: 'ระวังความเสี่ยงแบต',
+});
+
+/**
+ * Used EV vs new EV vs ICE/HEV over a 5-year horizon.
+ *
+ * Everything is derived from the inputs: the used car's resale is projected
+ * from the same depreciation curve the rest of the site uses, its insurance
+ * scales with the price actually paid, and a battery-risk buffer is added
+ * only when the pack is out of warranty inside the horizon or already below
+ * 85% SoH.
+ *
+ * @param {Object} params
+ * @param {EvSpec} [params.ev]                     รถ EV รุ่นเดียวกับที่ซื้อมือสอง
+ * @param {IceSpec} [params.ice]                   รถน้ำมัน/ไฮบริดที่ใช้เทียบ
+ * @param {number} [params.askingPrice]            ราคาที่ประกาศขาย (บาท)
+ * @param {number} [params.soh=92]                 สุขภาพแบต (%)
+ * @param {number} [params.ageYears=2]             อายุรถ (ปี)
+ * @param {number} [params.warrantyYears=6]        วารันตีแบตที่เหลือ (ปี)
+ * @param {number} [params.annualKm=15000]
+ * @param {string} [params.lifestyle="house-tou"]  "house-tou" | "house-normal" | "condo"
+ * @param {number} [params.years=5]
+ */
+export function calculateUsedEvTco(params = {}) {
+  const evSpec = params.ev || {};
+  const iceSpec = params.ice || {};
+  const years = clamp(Math.round(num(params.years, USED_EV_DEFAULTS.years)), 1, 10);
+  const annualKm = Math.max(0, num(params.annualKm, DEFAULTS.annualKm));
+  const soh = clamp(num(params.soh, USED_EV_DEFAULTS.soh), 50, 100);
+  const ageYears = clamp(num(params.ageYears, USED_EV_DEFAULTS.ageYears), 0, 20);
+  const warrantyYears = clamp(num(params.warrantyYears, USED_EV_DEFAULTS.warrantyYears), 0, 12);
+  const newPrice = Math.max(0, num(evSpec.price, 0));
+  const askingDefault = round((newPrice * USED_EV_DEFAULTS.askingPricePct) / 100, 0);
+  const askingRaw = Math.max(0, num(params.askingPrice, askingDefault));
+  const askingPrice = newPrice > 0 ? clamp(askingRaw, 0, newPrice) : round(askingRaw, 0);
+
+  const lifestyle = lifestyleFor(params.lifestyle);
+  const mix = normalizeMix(params.mix ?? lifestyle.mix);
+  const homeSetupCost = clamp(num(params.homeSetupCost, lifestyle.homeSetupCost), 0, 900000);
+  const homeWeight = mix.offPeak + mix.normal;
+  const homeBlend =
+    homeWeight > 0
+      ? (TARIFFS.offPeak * mix.offPeak + TARIFFS.normal * mix.normal) / homeWeight
+      : 0;
+
+  const efficiency =
+    num(evSpec.efficiencyKwhPer100km, 16) > 0 ? num(evSpec.efficiencyKwhPer100km, 16) : 16;
+  const kwhPerYear = (annualKm * efficiency) / 100;
+  const homeKwh = kwhPerYear * homeWeight;
+  const publicKwh = kwhPerYear * mix.publicDc;
+  const energyYear =
+    (homeKwh / HOME_CHARGE_EFFICIENCY) * homeBlend +
+    (publicKwh / DC_CHARGE_EFFICIENCY) * TARIFFS.publicDc;
+
+  const iceKmPerL = num(iceSpec.kmPerL, 15) > 0 ? num(iceSpec.kmPerL, 15) : 15;
+  const fuelPrice = num(
+    params.fuelPrice,
+    FUEL_PRICES[iceSpec.fuelType] ?? FUEL_PRICES['Gasohol 91'],
+  );
+  const iceEnergyYear = (annualKm / iceKmPerL) * fuelPrice;
+
+  /* ---- depreciation: same curve the rest of the site uses ---- */
+  const evCurve = resaleCurve(RESALE.evPctAt5Yr, RESALE.evFloorPct);
+  const iceCurve = resaleCurve(RESALE.icePctAt5Yr, RESALE.iceFloorPct);
+  const valueAtAge = (age) => round((newPrice * round(evCurve(age), 1)) / 100, 0);
+  const usedResale = valueAtAge(ageYears + years);
+  const usedDepreciation = Math.max(0, round(askingPrice - usedResale, 0));
+  const newResale = valueAtAge(years);
+  const newDepreciation = Math.max(0, round(newPrice - newResale, 0));
+  const icePrice = Math.max(0, num(iceSpec.price, 0));
+  const iceResale = round((icePrice * round(iceCurve(years), 1)) / 100, 0);
+  const iceDepreciation = Math.max(0, round(icePrice - iceResale, 0));
+
+  /* ---- running costs ---- */
+  const usedInsurance = round(
+    Math.max(0, num(evSpec.insuranceYear, 0)) * (newPrice > 0 ? clamp(askingPrice / newPrice, 0.5, 1) : 1),
+    0,
+  );
+  const newInsurance = round(Math.max(0, num(evSpec.insuranceYear, 0)), 0);
+  const usedMaintenance = round(
+    Math.max(0, num(evSpec.maintenanceYear, 0)) * (1 + clamp(ageYears, 0, 15) * 0.05),
+    0,
+  );
+  const newMaintenance = round(Math.max(0, num(evSpec.maintenanceYear, 0)), 0);
+  const evRoadTax = round(Math.max(0, num(evSpec.roadTaxYear, 0)), 0);
+  const iceInsurance = round(Math.max(0, num(iceSpec.insuranceYear, 0)), 0);
+  const iceMaintenance = round(Math.max(0, num(iceSpec.maintenanceYear, 0)), 0);
+  const iceRoadTax = round(Math.max(0, num(iceSpec.roadTaxYear, 0)), 0);
+
+  /* ---- battery risk ---- */
+  const replacementCost = round(Math.max(0, num(evSpec.batteryKwh, 0)) * BATTERY.costPerKwh, 0);
+  const exposureYears = Math.max(0, years - warrantyYears);
+  const lowSoh = soh < BATTERY.lowSohPct;
+  const outOfWarranty = warrantyYears < years;
+  const covered = !outOfWarranty && !lowSoh;
+  const riskProbability = covered
+    ? 0
+    : clamp(
+        BATTERY.baseRisk +
+          exposureYears * BATTERY.exposureRiskPerYear +
+          Math.max(0, BATTERY.sohRiskAnchorPct - soh) * BATTERY.sohRiskStep,
+        0,
+        BATTERY.maxRisk,
+      );
+  const batteryBuffer = round(replacementCost * riskProbability, 0);
+
+  /* ---- real-world range ---- */
+  const newRangeKm = evRealWorldRangeKm(evSpec);
+  const realRangeKm = round((newRangeKm * soh) / 100, 0);
+  const rangeLossKm = round(newRangeKm - realRangeKm, 0);
+
+  /* ---- five-year net cost of each option ---- */
+  const column = (rows) => {
+    const total = round(
+      rows.depreciation +
+        rows.energy +
+        rows.maintenance +
+        rows.insurance +
+        rows.roadTax +
+        rows.install +
+        rows.batteryBuffer,
+      0,
+    );
+    return {
+      ...rows,
+      total,
+      perMonth: round(total / (years * 12), 0),
+      costPerKm: annualKm * years > 0 ? round(total / (annualKm * years), 2) : 0,
+    };
+  };
+
+  const used = column({
+    price: round(askingPrice, 0),
+    resaleValue: usedResale,
+    depreciation: usedDepreciation,
+    energy: round(energyYear * years, 0),
+    energyPerYear: round(energyYear, 0),
+    maintenance: round(usedMaintenance * years, 0),
+    maintenancePerYear: usedMaintenance,
+    insurance: round(usedInsurance * years, 0),
+    insurancePerYear: usedInsurance,
+    roadTax: round(evRoadTax * years, 0),
+    install: round(homeSetupCost, 0),
+    batteryBuffer,
+  });
+
+  const brandNew = column({
+    price: round(newPrice, 0),
+    resaleValue: newResale,
+    depreciation: newDepreciation,
+    energy: round(energyYear * years, 0),
+    energyPerYear: round(energyYear, 0),
+    maintenance: round(newMaintenance * years, 0),
+    maintenancePerYear: newMaintenance,
+    insurance: round(newInsurance * years, 0),
+    insurancePerYear: newInsurance,
+    roadTax: round(evRoadTax * years, 0),
+    install: round(homeSetupCost, 0),
+    batteryBuffer: 0,
+  });
+
+  const ice = column({
+    price: round(icePrice, 0),
+    resaleValue: iceResale,
+    depreciation: iceDepreciation,
+    energy: round(iceEnergyYear * years, 0),
+    energyPerYear: round(iceEnergyYear, 0),
+    maintenance: round(iceMaintenance * years, 0),
+    maintenancePerYear: iceMaintenance,
+    insurance: round(iceInsurance * years, 0),
+    insurancePerYear: iceInsurance,
+    roadTax: round(iceRoadTax * years, 0),
+    install: 0,
+    batteryBuffer: 0,
+  });
+
+  const cheapestKey =
+    used.total <= brandNew.total && used.total <= ice.total
+      ? 'used'
+      : brandNew.total <= ice.total
+        ? 'new'
+        : 'ice';
+  const cheapestTotal = Math.min(used.total, brandNew.total, ice.total);
+  const savingVsNew = round(brandNew.total - used.total, 0);
+  const savingVsIce = round(ice.total - used.total, 0);
+
+  /* ---- honest neutral verdict, three input-derived reasons ---- */
+  const batteryRisk = lowSoh || outOfWarranty;
+  const code = batteryRisk ? 'risk' : used.total <= cheapestTotal ? 'used' : 'new';
+  const evName = evSpec.name || 'รถ EV';
+  const iceName = iceSpec.name || 'รถน้ำมัน / ไฮบริด';
+  const label = USED_EV_VERDICTS[code];
+
+  const reasonRange = `SoH ${formatPct(soh)} ทำให้วิ่งได้จริงประมาณ ${formatNumber(realRangeKm)} กม. ต่อการชาร์จ (หายไป ${formatNumber(rangeLossKm)} กม. จากตอนใหม่ ${formatNumber(newRangeKm)} กม.) และเหลือวารันตีแบต ${formatNumber(warrantyYears, 0)} ปี`;
+  const reasonMoney = `ใน ${years} ปี รถคันนี้จะเสื่อมอีก ${formatThb(usedDepreciation)} (เหลือมูลค่า ${formatThb(usedResale)}) เทียบกับป้ายแดงที่เสื่อม ${formatThb(newDepreciation)} — ต่างกัน ${formatThb(Math.abs(newDepreciation - usedDepreciation))}`;
+  const reasonRiskOrEnergy = batteryRisk
+    ? `นอกรับประกัน ${formatNumber(exposureYears, 0)} ปี แพ็คแบตเปลี่ยนใหม่ประมาณ ${formatThb(replacementCost)} จึงเผื่อความเสี่ยงไว้ ${formatThb(batteryBuffer)} (โอกาส ${formatPct(riskProbability * 100, 0)})`
+    : `ค่าไฟ ${formatThb(energyYear)} ต่อปี (${formatNumber(kwhPerYear, 0)} kWh) — ประหยัดกว่าค่าน้ำมันของ ${iceName} ${formatThb(Math.max(0, iceEnergyYear - energyYear))} ต่อปี`;
+
+  let summary;
+  if (code === 'used') {
+    summary = `ซื้อมือสองที่ ${formatThb(askingPrice)} ถูกกว่าป้ายแดง ${formatThb(Math.max(0, savingVsNew))} และถูกกว่า ${iceName} ${formatThb(Math.max(0, savingVsIce))} ใน ${years} ปี — โดยคิดค่าเสื่อม ค่าไฟ ประกัน ภาษี และค่าบำรุงรักษาครบแล้ว`;
+  } else if (code === 'risk') {
+    summary = `ราคานี้ยังเทียบได้ แต่ความเสี่ยงแบตถูกคิดเป็นเงิน ${formatThb(batteryBuffer)} — ต้องตรวจ SoH จริง ต่อรองราคา หรือเลือกคันที่ยังเหลือวารันตีให้ครบ ${years} ปีก่อนจ่ายเงิน`;
+  } else {
+    const winner = brandNew.total <= ice.total ? `ป้ายแดง ${evName}` : iceName;
+    summary = `ที่ ${formatNumber(annualKm)} กม./ปี ใน ${years} ปี ${winner} มีต้นทุนสุทธิน้อยกว่าคันมือสอง ${formatThb(Math.abs(used.total - cheapestTotal))} — ราคาที่ขอไว้ยังไม่ชดเชยค่าเสื่อมและค่าใช้จ่ายที่ตามมา`;
+  }
+
+  return {
+    years,
+    annualKm,
+    soh: round(soh, 0),
+    ageYears: round(ageYears, 1),
+    warrantyYears: round(warrantyYears, 1),
+    askingPrice: round(askingPrice, 0),
+    askingPricePct: newPrice > 0 ? round((askingPrice / newPrice) * 100, 0) : 0,
+    newPrice: round(newPrice, 0),
+    batteryKwh: round(Math.max(0, num(evSpec.batteryKwh, 0)), 1),
+    dcChargingKw: round(Math.max(0, num(evSpec.dcChargingKw, 0)), 0),
+    efficiencyKwhPer100km: round(efficiency, 1),
+    newRangeKm,
+    realRangeKm,
+    rangeLossKm,
+    kwhPerYear: round(kwhPerYear, 0),
+    energyYear: round(energyYear, 0),
+    iceEnergyYear: round(iceEnergyYear, 0),
+    lifestyle: {
+      key: lifestyle.key,
+      label: lifestyle.label,
+      shortLabel: lifestyle.shortLabel,
+      mix: { ...mix },
+    },
+    homeSetupCost: round(homeSetupCost, 0),
+    battery: {
+      replacementCost,
+      riskProbability: round(riskProbability, 3),
+      riskProbabilityPct: round(riskProbability * 100, 0),
+      buffer: batteryBuffer,
+      applies: batteryBuffer > 0,
+      lowSoh,
+      outOfWarranty,
+      covered,
+      exposureYears: round(exposureYears, 0),
+    },
+    used,
+    new: brandNew,
+    ice,
+    cheapestKey,
+    savingVsNew,
+    savingVsIce,
+    differenceVsNew: round(brandNew.total - used.total, 0),
+    differenceVsIce: round(ice.total - used.total, 0),
+    verdict: {
+      code,
+      tone: code === 'used' ? 'ev' : 'ice',
+      label,
+      summary,
+      reasons: [reasonRange, reasonMoney, reasonRiskOrEnergy],
+    },
+    evName,
+    iceName,
+    evModel: { name: evName, slug: evSpec.slug || '', price: round(newPrice, 0) },
+    iceModel: { name: iceName, slug: iceSpec.slug || '', price: round(icePrice, 0) },
+    fuelPrice: round(fuelPrice, 2),
+  };
+}

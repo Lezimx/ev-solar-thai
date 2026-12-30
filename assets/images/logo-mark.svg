@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="55%" stop-color="#0B4F4A"/>
+      <stop offset="100%" stop-color="#072F2C"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="34" y1="10" x2="52" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="20" y1="14" x2="42" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CCFBF1"/>
+    </linearGradient>
+  </defs>
+  <!-- Squircle badge -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)"/>
+  <rect x="3" y="3" width="58" height="58" rx="15" stroke="rgba(255,255,255,0.16)" stroke-width="2"/>
+  <!-- Solar halo rings -->
+  <circle cx="43" cy="20" r="12.5" fill="#F59E0B" fill-opacity="0.14"/>
+  <circle cx="43" cy="20" r="8.5" fill="#FBBF24" fill-opacity="0.22"/>
+  <!-- Golden Solar disc -->
+  <circle cx="43" cy="20" r="5.6" fill="url(#sun)"/>
+  <!-- Precision solar rays -->
+  <path d="M43 9.2v2.4M50.6 12.4l-1.7 1.7M53.8 20h-2.4M35.4 12.4l1.7 1.7" stroke="#FDE68A" stroke-width="1.9" stroke-linecap="round"/>
+  <!-- Aerodynamic EV roofline horizon arc -->
+  <path d="M12 45.5C18.5 38.8 29.5 35.8 42.5 36.6C47.8 36.9 51.8 38.2 54 39.6" stroke="#2DD4BF" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M14.5 49.5H49.5" stroke="rgba(255,255,255,0.22)" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Sculpted EV lightning bolt -->
+  <path d="M33.2 12.5L16.8 34.4H28.4L25.2 51.5L43.6 28.4H31.8L33.2 12.5Z" fill="url(#bolt)"/>
+</svg>

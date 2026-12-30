@@ -528,6 +528,333 @@ export function roadTripCard(result, routeId) {
 }
 
 /* ------------------------------------------------------------------ */
+/* v4 Wave 2 — DC charging network comparator                         */
+/* ------------------------------------------------------------------ */
+
+/** Shared KPI strip markup (`#dc-kpis`, `#used-kpis`, …). */
+export function kpiGrid(items) {
+  return (items || [])
+    .map(
+      (item) => `<div class="kpi">
+          <span class="kpi-label">${esc(item.label)}</span>
+          <span class="kpi-value${item.tone ? ` ${item.tone}` : ''}">${esc(item.value)}</span>
+          <span class="kpi-note">${esc(item.note)}</span>
+        </div>`,
+    )
+    .join('');
+}
+
+/** Small metric strip reusing the `.hero-metrics` design. */
+export function metricStrip(metrics) {
+  return `<dl class="hero-metrics">
+          ${(metrics || [])
+            .map(
+              (metric) => `<div class="hero-metric">
+            <dt>${esc(metric.label)}</dt>
+            <dd><span class="hero-value${metric.tone ? ` ${metric.tone}` : ''}">${esc(metric.value)}</span><span class="hero-note">${esc(metric.note)}</span></dd>
+          </div>`,
+            )
+            .join('\n          ')}
+        </dl>`;
+}
+
+/** The three-line answer above the ranked table. */
+export function dcVerdictInner(result) {
+  if (!result) return '';
+  const cheapest = result.cheapest || {};
+  const priciest = result.priciest || {};
+  const spread = Math.max(0, Math.round(Number(result.spread) || 0));
+  const sameTime = Number(cheapest.minutes) === Number(priciest.minutes);
+  const reasons = [
+    `เรตช่วงนี้ ${THB(cheapest.rate, 2)}/kWh (${cheapest.name}) ถึง ${THB(priciest.rate, 2)}/kWh (${priciest.name}) — ต่างกัน ${THB(spread)} ต่อการชาร์จครั้งนี้`,
+    sameTime
+      ? `ชาร์จ ${formatNumber(result.startSoc)}→${formatNumber(result.targetSoc)}% ใช้เวลา ${formatNumber(cheapest.minutes)} นาทีเท่ากันทุกค่าย เพราะกำลัง DC ของรถ (${formatNumber(result.dcChargingKw)} kW) เป็นตัวจำกัด ไม่ใช่กำลังของตู้`
+      : `ชาร์จ ${formatNumber(result.startSoc)}→${formatNumber(result.targetSoc)}% ใช้เวลา ${formatNumber(cheapest.minutes)} นาทีที่ ${cheapest.name} และ ${formatNumber(priciest.minutes)} นาทีที่ ${priciest.name} จากกำลัง DC ${formatNumber(result.dcChargingKw)} kW ของรถ`,
+    `จ่ายที่มิเตอร์ ${formatNumber(result.energyFromGridKwh, 1)} kWh แต่เข้าแบตจริง ${formatNumber(result.energyToBatteryKwh, 1)} kWh (สูญเสีย ${formatNumber(result.lossPct)}%) — ตัวเลขนี้คือที่จ่ายเงินจริง`,
+  ];
+  return `<p class="verdict-kicker">ผลเปรียบเทียบ · ${esc(result.periodLabel)} (${esc(result.periodDetail)}) · ${formatNumber(result.batteryKwh, 1)} kWh · ${formatNumber(result.startSoc)}→${formatNumber(result.targetSoc)}%</p>
+        <span class="verdict-pill ev">คุ้มสุดช่วงนี้: ${esc(cheapest.name)}</span>
+        <h2>จ่าย ${THB(cheapest.cost)} ต่อครั้ง · ${THB(cheapest.costPerKm, 2)}/กม.</h2>
+        <p class="verdict-summary">${formatNumber(result.socDelta)}% ของแบต ${formatNumber(result.batteryKwh, 1)} kWh วิ่งได้ประมาณ ${formatNumber(result.chargeKm)} กม. ที่อัตราสิ้นเปลือง ${formatNumber(result.efficiencyKwhPer100km, 1)} kWh/100 กม. — แพงสุดในรอบเดียวกันคือ ${esc(priciest.name)} ${THB(priciest.cost)}</p>
+        <ul class="verdict-reasons">
+          ${reasons.map((line) => `<li>${esc(line)}</li>`).join('\n          ')}
+        </ul>`;
+}
+
+export function dcKpis(result) {
+  if (!result) return '';
+  const cheapest = result.cheapest || {};
+  const priciest = result.priciest || {};
+  return kpiGrid([
+    {
+      label: 'คุ้มสุดช่วงนี้',
+      value: `${cheapest.name || ''} ${THB(cheapest.cost)}`,
+      note: `${THB(cheapest.rate, 2)}/kWh · ${result.periodLabel}`,
+      tone: 'ev',
+    },
+    {
+      label: 'ไฟที่จ่ายที่มิเตอร์',
+      value: `${formatNumber(result.energyFromGridKwh, 1)} kWh`,
+      note: `เข้าแบต ${formatNumber(result.energyToBatteryKwh, 1)} kWh · สูญเสีย ${formatNumber(result.lossKwh, 1)} kWh`,
+      tone: '',
+    },
+    {
+      label: 'วิ่งได้',
+      value: `${formatNumber(result.chargeKm)} กม.`,
+      note: `จาก ${formatNumber(result.socDelta)}% ของแบต`,
+      tone: '',
+    },
+    {
+      label: 'ค่าไฟต่อ กม.',
+      value: `${THB(cheapest.costPerKm, 2)}/กม.`,
+      note: `แพงสุด ${THB(priciest.costPerKm, 2)}/กม.`,
+      tone: '',
+    },
+    {
+      label: 'เวลาชาร์จ',
+      value: `${formatNumber(cheapest.minutes)} นาที`,
+      note: `กำลัง DC ${formatNumber(result.dcChargingKw)} kW`,
+      tone: '',
+    },
+  ]);
+}
+
+/**
+ * Why the per-session price differs — built from the live calculation so the
+ * bullets follow the selected car, the SoC window and the Peak/Off-Peak switch.
+ */
+export function dcWhy(active, alternate) {
+  if (!active) return '';
+  const priciest = active.priciest || {};
+  const periods = [active, alternate].filter(
+    (result) => result && result.cheapest && Number.isFinite(Number(result.cheapest.rate)),
+  );
+  const ranked = [...periods].sort((a, b) => Number(a.cheapest.rate) - Number(b.cheapest.rate));
+  const low = ranked[0] || null;
+  const high = ranked[ranked.length - 1] || null;
+  const rateGap = low && high ? Math.max(0, Number(high.cheapest.rate) - Number(low.cheapest.rate)) : 0;
+  const points = [
+    `พลังงานที่จ่ายเงินคือ ${formatNumber(active.energyFromGridKwh, 1)} kWh ไม่ใช่ ${formatNumber(active.energyToBatteryKwh, 1)} kWh ที่เข้าแบต เพราะสูญเสียราว ${formatNumber(active.lossPct)}%`,
+    rateGap > 0
+      ? `เรต ${esc(low.periodLabel)} ถูกกว่า ${esc(high.periodLabel)} ${formatNumber(rateGap, 2)} บาท/หน่วยในรอบนี้ — ชาร์จข้ามคืนหรือวันหยุดประหยัดจริง`
+      : 'เรตทั้งสองช่วงต่างกันไม่ถึง 0.01 บาท/หน่วยในรอบนี้ จะชาร์จช่วงไหนก็จ่ายใกล้กัน',
+    `เวลาชาร์จถูกจำกัดด้วยกำลัง DC ของรถ ${formatNumber(active.dcChargingKw)} kW ไม่ใช่กำลังตู้ ${formatNumber(priciest.maxKw)} kW ของ ${esc(priciest.name)}`,
+    'บางค่ายคิดค่าจอดเมื่อชาร์จเต็มแล้วไม่ถอดสาย (idle fee) ซึ่งไม่ถูกรวมในตารางนี้',
+  ];
+  const note =
+    rateGap > 0
+      ? `ช่วง ${esc(low.periodLabel)} ถูกสุดคือ ${esc(low.cheapest.name)} ${THB(low.cheapest.rate, 2)} บาท/หน่วย (${THB(low.cheapest.cost)} ต่อครั้ง) เทียบกับ ${THB(high.cheapest.cost)} ของช่วง ${esc(high.periodLabel)}`
+      : `ช่วงนี้ถูกสุดคือ ${esc(active.cheapest.name)} ${THB(active.cheapest.rate, 2)} บาท/หน่วย (${THB(active.cheapest.cost)} ต่อครั้ง)`;
+  return `<ul class="assumption-list">
+          ${points.map((line) => `<li>${line}</li>`).join('\n          ')}
+        </ul>
+        <p class="panel-note">${note}</p>`;
+}
+
+/** Ranked table: cheapest first, the winner carries the highlight pill. */
+export function dcTable(result) {
+  if (!result) return '';
+  const rows = (result.networks || [])
+    .map(
+      (network) => `<tr${network.isCheapest ? ' class="highlight"' : ''}>
+              <th scope="row" class="row-label">${formatNumber(network.rank)}. ${esc(network.name)}<span class="cell-note">${esc(network.operator)} · ${esc(network.power)}</span></th>
+              <td>${THB(network.rate, 2)}<span class="cell-note">${esc(result.periodLabel)}</span></td>
+              <td>${THB(network.cost)}</td>
+              <td>${THB(network.costPerKm, 2)}</td>
+              <td>${formatNumber(network.minutes)} นาที</td>
+              <td>${network.isCheapest ? '<span class="pill ev">คุ้มสุดช่วงนี้</span>' : '<span class="small muted">—</span>'}</td>
+            </tr>`,
+    )
+    .join('\n            ');
+  return `<p class="table-note">เรียงจากถูกไปแพง · ${esc(result.periodLabel)} · ${formatNumber(result.startSoc)}→${formatNumber(result.targetSoc)}% · ${formatNumber(result.energyFromGridKwh, 1)} kWh ที่มิเตอร์ · ราคาเป็นค่าประมาณ ตรวจในแอปอีกครั้ง</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">เครือข่าย</th>
+              <th scope="col">บาท/หน่วย</th>
+              <th scope="col">ต่อครั้ง</th>
+              <th scope="col">บาท/กม.</th>
+              <th scope="col">เวลา</th>
+              <th scope="col">หมายเหตุ</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows}
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">${esc(result.tariffNote)}</p>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 2 — used EV & battery SoH calculator                       */
+/* ------------------------------------------------------------------ */
+
+/** Verdict markup above the five-year table. */
+export function usedEvVerdictInner(result) {
+  if (!result) return '';
+  const verdict = result.verdict || {};
+  const used = result.used || {};
+  const brandNew = result.new || {};
+  const diffNew = Math.max(0, Math.round(Number(result.differenceVsNew) || 0));
+  const newWins = Number(brandNew.total) <= Number(result.ice?.total);
+  const headline =
+    verdict.code === 'used'
+      ? `มือสอง ${THB(used.price)} ประหยัดกว่าป้ายแดง ${THB(diffNew)} ใน ${result.years} ปี`
+      : verdict.code === 'risk'
+        ? `SoH ${formatNumber(result.soh)}% + วารันตีเหลือ ${formatNumber(result.warrantyYears, 0)} ปี ต้องเผื่อค่าความเสี่ยง ${THB(result.battery?.buffer)}`
+        : newWins
+          ? `ป้ายแดง ${THB(brandNew.price)} คุ้มกว่าคันนี้ที่ราคา ${THB(used.price)}`
+          : `${result.iceName} ${THB(result.ice?.price)} คุ้มกว่าคันมือสองที่ราคา ${THB(used.price)}`;
+  const metrics = [
+    {
+      label: 'ระยะจริงตาม SoH',
+      value: `${formatNumber(result.realRangeKm)} กม.`,
+      note: `${formatNumber(result.soh)}% ของ ${formatNumber(result.newRangeKm)} กม.`,
+      tone: result.soh >= 85 ? 'ev' : 'ice',
+    },
+    {
+      label: `ต้นทุนสุทธิ ${result.years} ปี (มือสอง)`,
+      value: THB(used.total),
+      note: 'รวมค่าเสื่อมและความเสี่ยงแบต',
+      tone: '',
+    },
+    {
+      label: 'ต่างจากป้ายแดง',
+      value: diffNew > 0 ? `${THB(diffNew)} ถูกกว่า` : 'ใกล้เคียงกัน',
+      note: `ป้ายแดง ${THB(brandNew.total)} · ${esc(result.iceName)} ${THB(result.ice?.total)}`,
+      tone: diffNew > 0 ? 'ev' : 'tie',
+    },
+  ];
+  return `<p class="verdict-kicker">ผลวิเคราะห์ ${result.years} ปี · ${formatNumber(result.annualKm)} กม./ปี · ${esc(result.lifestyle?.shortLabel)}</p>
+        <span class="verdict-pill ${verdict.tone || 'tie'}">${esc(verdict.label)}</span>
+        <h2>${esc(headline)}</h2>
+        <p class="verdict-summary">${esc(verdict.summary)}</p>
+        ${metricStrip(metrics)}
+        <ul class="verdict-reasons">
+          ${(verdict.reasons || []).map((line) => `<li>${esc(line)}</li>`).join('\n          ')}
+        </ul>`;
+}
+
+export function usedEvKpis(result) {
+  if (!result) return '';
+  const battery = result.battery || {};
+  const used = result.used || {};
+  const savingIce = Math.round(Number(result.savingVsIce) || 0);
+  return kpiGrid([
+    {
+      label: 'SoH ปัจจุบัน',
+      value: `${formatNumber(result.soh)}%`,
+      note: `ระยะหายไป ${formatNumber(result.rangeLossKm)} กม. จากตอนใหม่`,
+      tone: result.soh >= 85 ? 'ev' : 'ice',
+    },
+    {
+      label: 'ต้นทุนสุทธิ 5 ปี',
+      value: THB(used.total),
+      note: `เฉลี่ย ${THB(used.perMonth)}/เดือน`,
+      tone: 'ev',
+    },
+    {
+      label: 'เทียบรถน้ำมัน/ไฮบริด',
+      value: savingIce >= 0 ? `${THB(savingIce)} ถูกกว่า` : `${THB(-savingIce)} แพงกว่า`,
+      note: `${esc(result.iceName)} 5 ปี ${THB(result.ice?.total)}`,
+      tone: savingIce >= 0 ? 'ev' : 'ice',
+    },
+    {
+      label: 'เผื่อความเสี่ยงแบต',
+      value: battery.applies ? THB(battery.buffer) : 'ยังไม่ต้องเผื่อ',
+      note: battery.applies
+        ? `โอกาส ${formatNumber(battery.riskProbabilityPct)}% · เปลี่ยนแบต ${THB(battery.replacementCost)}`
+        : 'วารันตีครอบคลุมและ SoH ตั้งแต่ 85%',
+      tone: battery.applies ? 'ice' : '',
+    },
+    {
+      label: 'ค่าไฟต่อปี',
+      value: THB(result.energyYear),
+      note: `${formatNumber(result.kwhPerYear)} kWh/ปี`,
+      tone: '',
+    },
+  ]);
+}
+
+/** Five-year breakdown: used vs brand new vs the ICE/HEV benchmark. */
+export function usedEvTable(result) {
+  if (!result) return '';
+  const used = result.used || {};
+  const brandNew = result.new || {};
+  const ice = result.ice || {};
+  const years = Number(result.years) || 5;
+  const money = (value) => THB(value);
+  const rows = [
+    ['ราคาเริ่มต้น', money(used.price), money(brandNew.price), money(ice.price)],
+    [
+      `ค่าเสื่อม ${years} ปี`,
+      money(used.depreciation),
+      money(brandNew.depreciation),
+      money(ice.depreciation),
+    ],
+    ['ค่าไฟ', money(used.energy), money(brandNew.energy), money(ice.energy)],
+    [
+      'ค่าบำรุงรักษา',
+      money(used.maintenance),
+      money(brandNew.maintenance),
+      money(ice.maintenance),
+    ],
+    ['เบี้ยประกัน', money(used.insurance), money(brandNew.insurance), money(ice.insurance)],
+    ['ภาษีรถประจำปี', money(used.roadTax), money(brandNew.roadTax), money(ice.roadTax)],
+    ['ติดตั้ง wallbox / TOU', money(used.install), money(brandNew.install), money(ice.install)],
+    ['เผื่อความเสี่ยงแบต', money(used.batteryBuffer), money(brandNew.batteryBuffer), '—'],
+  ];
+  const totals = [used.total, brandNew.total, ice.total];
+  const best = Math.min(...totals.map((value) => Number(value) || 0));
+  const totalCells = totals
+    .map(
+      (value) =>
+        `<td class="${Number(value) === best ? 'win' : ''}">${THB(value)}</td>`,
+    )
+    .join('');
+  return `<p class="table-note">${esc(result.evModel?.name)} · มือสอง ${formatNumber(result.soh)}% SoH อายุ ${formatNumber(result.ageYears, 1)} ปี · ${formatNumber(result.annualKm)} กม./ปี · ${years} ปี · ${esc(result.lifestyle?.shortLabel)}</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">รายการ (${years} ปี)</th>
+              <th scope="col">EV มือสอง</th>
+              <th scope="col">EV ป้ายแดง</th>
+              <th scope="col">${esc(result.iceName)}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (cells) =>
+                  `<tr>${cells
+                    .map((cell, index) =>
+                      index === 0
+                        ? `<th scope="row" class="row-label">${esc(cell)}</th>`
+                        : `<td>${esc(cell)}</td>`,
+                    )
+                    .join('')}</tr>`,
+              )
+              .join('\n            ')}
+            <tr class="highlight">
+              <th scope="row" class="row-label">ต้นทุนสุทธิ ${years} ปี</th>
+              ${totalCells}
+            </tr>
+            <tr>
+              <th scope="row" class="row-label">เฉลี่ยต่อเดือน</th>
+              <td>${THB(used.perMonth)}</td>
+              <td>${THB(brandNew.perMonth)}</td>
+              <td>${THB(ice.perMonth)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">ค่าเสื่อมของรถมือสองคิดจากเส้นค่าเสื่อมชุดเดียวกับทั้งเว็บ: มูลค่าที่จะขายต่อในอีก ${years} ปี ลบจากราคาที่คุณจ่ายจริงวันนี้ — ไม่ใช่ราคาป้ายแดง</p>`;
+}
+
+/* ------------------------------------------------------------------ */
 /* plain-text summary for LINE                                        */
 /* ------------------------------------------------------------------ */
 

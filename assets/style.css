@@ -296,35 +296,53 @@ code {
 }
 
 .brand-mark {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--teal);
-  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(7, 47, 44, 0.22);
   flex: none;
 }
 
+.brand-mark img,
 .brand-mark svg {
-  width: 18px;
-  height: 18px;
+  width: 40px;
+  height: 40px;
+  display: block;
 }
 
 .brand-name {
   font-family: var(--font-num);
-  font-weight: 700;
-  font-size: 1rem;
-  letter-spacing: -0.01em;
+  font-weight: 800;
+  font-size: 1.12rem;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+}
+
+.brand-ev {
+  color: var(--ink);
+}
+
+.brand-solar {
+  color: var(--teal);
+}
+
+.brand-thai {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .brand-name small {
   display: block;
   font-family: var(--font);
   font-weight: 400;
-  font-size: 0.66rem;
+  font-size: 0.67rem;
   color: var(--slate-soft);
   letter-spacing: 0;
+  margin-top: 0.08rem;
 }
 
 .nav {
@@ -370,6 +388,60 @@ code {
 .hero .container {
   padding-top: 2.4rem;
   padding-bottom: 2rem;
+}
+
+/* ---------- editorial hero: copy left, 16:9 photograph right ---------- */
+
+.hero-split {
+  display: grid;
+  gap: 1.3rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+}
+
+.hero-copy,
+.hero-visual {
+  min-width: 0;
+}
+
+.hero-visual {
+  margin: 0;
+}
+
+.hero-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  object-position: center;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 14px 30px -22px rgba(17, 24, 39, 0.45);
+  background: var(--line-soft);
+}
+
+@media (max-width: 420px) {
+  .hero-image {
+    max-height: 200px;
+  }
+}
+
+@media (min-width: 960px) {
+  .hero-split {
+    /* 58 / 42 — magazine split that keeps the calculator above the fold. */
+    grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+    gap: 2.2rem;
+  }
+
+  .hero-split.is-compact {
+    grid-template-columns: minmax(0, 1fr) 288px;
+    gap: 1.6rem;
+  }
+
+  .hero-image {
+    max-height: none;
+  }
 }
 
 .eyebrow {
@@ -502,11 +574,20 @@ input[type="text"] {
 }
 
 select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%234B5563' stroke-width='1.5'%3E%3Cpath d='M5.5 8 10 12.5 14.5 8'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.55rem center;
   background-size: 18px;
   padding-right: 2rem;
+}
+
+/* Legacy Edge/IE paint a native arrow even with `appearance: none`; without this
+   the SVG chevron above lands next to the browser's own triangle. */
+select::-ms-expand {
+  display: none;
 }
 
 select:focus-visible,
@@ -1263,10 +1344,25 @@ input[type="range"]::-moz-range-thumb {
 
 .table-wrap {
   overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--card);
   margin-top: 1rem;
+}
+
+/* A table delivered by JS keeps its subtitle above the scroll box, where it
+   wraps instead of being clipped by the horizontal scroller. */
+.table-note {
+  margin: 0;
+  color: var(--slate-soft);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.table-note + .table-wrap {
+  margin-top: 0.5rem;
 }
 
 .data-table {
@@ -1318,6 +1414,29 @@ input[type="range"]::-moz-range-thumb {
   font-weight: 400;
   color: var(--slate);
   text-align: left;
+}
+
+/* On a phone the label column used to eat the whole viewport and push the data
+   columns out of sight. Cap it, tighten the padding, and let the numbers show. */
+@media (max-width: 640px) {
+  .data-table th,
+  .data-table td {
+    padding: 0.45rem 0.5rem;
+  }
+
+  .data-table th:first-child,
+  .data-table td:first-child {
+    min-width: 0;
+    max-width: 8.25rem;
+  }
+
+  /* The 3-column precomputed table on /compare/<slug>/ fits 375 px on its own,
+     so the 520 px scroll floor is lifted here and nowhere else. */
+  body[data-page="compare-detail"] .data-table {
+    width: 100%;
+    min-width: 0;
+    font-size: 0.85rem;
+  }
 }
 
 .data-table tr.highlight td,
@@ -1533,7 +1652,11 @@ input[type="range"]::-moz-range-thumb {
   }
 
   .tool-links.three {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+
+  .tool-links.quad {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1571,6 +1694,49 @@ input[type="range"]::-moz-range-thumb {
   margin-top: 0.35rem;
   font-size: 0.8rem;
   color: var(--teal);
+}
+
+/* ---------- editorial card thumbnails (16:9 covers) ---------- */
+
+.tool-link,
+.guide-card {
+  overflow: hidden;
+}
+
+.tool-thumb,
+.guide-cover {
+  display: block;
+  overflow: hidden;
+  background: var(--line-soft);
+}
+
+.tool-thumb img,
+.guide-cover img,
+.article-cover img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.tool-link .tool-thumb {
+  margin: -0.95rem -1rem 0.65rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.guide-card .guide-cover {
+  margin: -1.1rem -1.1rem 0.55rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.article-cover {
+  margin: 0 0 1.4rem;
+}
+
+.article-cover img {
+  border-radius: 12px;
+  border: 1px solid var(--line);
 }
 
 .ad-slot {
@@ -1692,6 +1858,89 @@ input[type="range"]::-moz-range-thumb {
 
 .compare-delta.tie {
   color: var(--ochre);
+}
+
+/* ---------- compact text-only comparison links (home) ---------- */
+
+.compare-links {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 0.85rem;
+}
+
+@media (min-width: 720px) {
+  .compare-links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1080px) {
+  .compare-links {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.compare-link {
+  display: block;
+  min-width: 0;
+  padding: 0.6rem 0.8rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  color: var(--ink);
+}
+
+.compare-link:hover {
+  border-color: var(--teal);
+  color: var(--ink);
+}
+
+.compare-link-vs {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+}
+
+.compare-link-vs em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--slate-soft);
+}
+
+.compare-link-meta {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.74rem;
+  color: var(--slate-soft);
+  overflow-wrap: break-word;
+}
+
+.compare-more {
+  margin: 0.95rem 0 0;
+}
+
+/* ---------- quiet text-only link list ---------- */
+
+.text-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.1rem;
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.text-links a {
+  color: var(--teal-deep);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+
+.text-links a:hover {
+  border-bottom-color: currentColor;
 }
 
 .empty-state {
@@ -1883,6 +2132,218 @@ input[type="range"]::-moz-range-thumb {
   color: var(--slate);
   font-size: 0.86rem;
   line-height: 1.7;
+}
+
+/* v4 Wave 1 — guides: article column + hub cards */
+
+.guide-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+/* A wide table inside the article used to force the grid track (and the whole
+   page) wider than a 375 px phone. min-width: 0 lets .table-wrap scroll alone. */
+.guide-layout > * {
+  min-width: 0;
+}
+
+.guide-article {
+  min-width: 0;
+  padding: clamp(1.15rem, 3vw, 2rem);
+  overflow-wrap: break-word;
+}
+
+/* "สรุปสั้น ๆ ก่อนอ่าน" — the takeaway a phone reader sees before scrolling. */
+.guide-tldr {
+  background: var(--teal-soft);
+  border: 1px solid var(--teal-line);
+  border-radius: var(--radius-sm);
+  padding: 0.9rem 1rem;
+  margin: 0 0 1.4rem;
+}
+
+.guide-tldr h2 {
+  font-size: 0.96rem;
+  line-height: 1.4;
+  margin: 0 0 0.4rem;
+  color: var(--teal-deep);
+}
+
+.guide-tldr .assumption-list {
+  margin: 0;
+  padding-left: 1.05rem;
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+
+.guide-tldr .assumption-list li:last-child {
+  margin-bottom: 0;
+}
+
+.guide-article .guide-tldr-cta {
+  margin: 0.7rem 0 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.guide-article .guide-tldr-cta a {
+  color: var(--teal-deep);
+}
+
+.guide-section + .guide-section {
+  margin-top: 1.5rem;
+  padding-top: 1.3rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.guide-section h2 {
+  font-size: 1.16rem;
+  line-height: 1.4;
+  margin: 0 0 0.6rem;
+  color: var(--ink);
+}
+
+.guide-article p {
+  margin: 0 0 0.8rem;
+  color: var(--slate);
+  line-height: 1.75;
+  font-size: 0.94rem;
+}
+
+.guide-article p:last-child {
+  margin-bottom: 0;
+}
+
+.guide-article a {
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.guide-article ul,
+.guide-article ol {
+  margin: 0 0 0.9rem;
+}
+
+.guide-article .table-wrap {
+  margin: 0.5rem 0 0.9rem;
+}
+
+.step-list {
+  padding-left: 1.25rem;
+  list-style: decimal;
+}
+
+.step-list li {
+  margin-bottom: 0.5rem;
+  color: var(--slate);
+  line-height: 1.7;
+  font-size: 0.92rem;
+}
+
+.guide-aside {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.guide-toc {
+  list-style: none;
+  margin: 0.2rem 0 0.6rem;
+  padding: 0;
+}
+
+.guide-toc li + li {
+  margin-top: 0.45rem;
+}
+
+.guide-toc a {
+  font-size: 0.88rem;
+  color: var(--slate);
+  text-decoration: none;
+}
+
+.guide-toc a:hover {
+  color: var(--teal);
+}
+
+.guide-grid {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 1.1rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  text-decoration: none;
+  color: var(--ink);
+}
+
+.guide-card:hover {
+  border-color: var(--teal);
+  transform: translateY(-1px);
+}
+
+.guide-card .guide-tag {
+  font-family: var(--font-num);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--teal);
+}
+
+.guide-card strong {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.guide-card span:not(.guide-tag) {
+  color: var(--slate);
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.guide-card em {
+  margin-top: auto;
+  padding-top: 0.3rem;
+  font-style: normal;
+  font-family: var(--font-num);
+  font-size: 0.78rem;
+  color: var(--slate-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 700px) {
+  .guide-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 980px) {
+  .guide-layout {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 1.6rem;
+    align-items: start;
+  }
+
+  .guide-aside {
+    position: sticky;
+    top: 1rem;
+  }
+}
+
+@media (min-width: 1080px) {
+  .guide-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .footer {
@@ -2093,6 +2554,78 @@ input[type="range"]::-moz-range-thumb {
   display: none;
 }
 
+/* ---------- v4 Wave 2: DC comparator + used EV ---------- */
+
+.data-table .cell-note {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.68rem;
+  font-weight: 400;
+  color: var(--slate-soft);
+  white-space: normal;
+}
+
+.kpi-value {
+  overflow-wrap: anywhere;
+}
+
+.nav {
+  min-width: 0;
+  flex-shrink: 1;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Mobile: stack the brand above a full-width, wrapping nav row. Squeezing the
+   seven links into the strip next to the logo clipped the last tab and cut the
+   active underline; the header is not sticky here because the stacked bar is
+   tall on a phone. */
+@media (max-width: 768px) {
+  .site-header {
+    position: static;
+  }
+
+  .site-header .container {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.3rem;
+    padding-top: 0.55rem;
+    padding-bottom: 0.35rem;
+    min-height: 0;
+  }
+
+  .brand {
+    align-self: flex-start;
+  }
+
+  .nav {
+    flex-wrap: wrap;
+    width: 100%;
+    margin-left: 0;
+    gap: 0;
+    overflow: visible;
+  }
+
+  .nav a {
+    padding: 0.42rem 0.5rem;
+    font-size: 0.8rem;
+  }
+}
+
+/* ---------- desktop density ---------- */
+
+@media (min-width: 1024px) {
+  /* The two new tools print five KPI cards: one row of five beats a 4 + 1 orphan. */
+  .kpi-grid#dc-kpis,
+  .kpi-grid#used-kpis {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  /* The cashflow bars get a wider label column so "Toyota Yaris Ativ" fits. */
+  .cashflow-row {
+    grid-template-columns: 8.6rem minmax(0, 1fr) 5.6rem;
+  }
+}
+
 /* ---------- responsive touch-ups ---------- */
 
 @media (max-width: 420px) {
@@ -2182,7 +2715,9 @@ input[type="range"]::-moz-range-thumb {
   .toast,
   .no-print,
   .advanced-panel,
-  .loan-fields {
+  .loan-fields,
+  .hero-visual,
+  .article-cover {
     display: none !important;
   }
 

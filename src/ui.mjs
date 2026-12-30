@@ -61,24 +61,80 @@ export function jsonLd(...blocks) {
     .join('\n');
 }
 
+/**
+ * Editorial 16:9 photography shipped in `assets/images/`. One object per shot so
+ * a page can never render a file whose alt text belongs to another picture, and
+ * `og:image` always points at the same file the reader sees.
+ */
+export const EDITORIAL_IMAGES = Object.freeze({
+  home: Object.freeze({
+    file: 'hero-ev-home.jpg',
+    alt: 'รถ EV สีเงินจอดชาร์จด้วย wallbox ใต้คาร์พอร์ตไม้ของบ้านสองชั้นที่ติดแผงโซลาร์บนหลังคา',
+  }),
+  dcCharge: Object.freeze({
+    file: 'hero-dc-charge.jpg',
+    alt: 'รถ EV สีขาวเสียบหัวชาร์จ DC ที่สถานีชาร์จสาธารณะใต้หลังคาในช่วงเย็น',
+  }),
+  usedEv: Object.freeze({
+    file: 'hero-used-ev.jpg',
+    alt: 'รถ EV มือสองสีขาวจอดบนทางปูหินหน้าบ้านสมัยใหม่',
+  }),
+  solarEv: Object.freeze({
+    file: 'hero-solar-ev.jpg',
+    alt: 'บ้านสองชั้นที่ติดแผงโซลาร์เต็มหลังคา พร้อมรถ EV จอดชาร์จในคาร์พอร์ต',
+  }),
+  touMeter: Object.freeze({
+    file: 'hero-tou-meter.jpg',
+    alt: 'ตู้ชาร์จไฟที่บ้านติดผนังคอนกรีตต่อสายเข้าชาร์จรถ EV สีเทาในช่วงหัวค่ำ',
+  }),
+  compareRoad: Object.freeze({
+    file: 'hero-compare-road.jpg',
+    alt: 'รถ EV สีขาวกับรถไฮบริดสีเงินวิ่งคู่กันบนถนนภูเขาที่มีป่าไม้สองข้างทาง',
+  }),
+});
+
+/** Intrinsic size of every editorial JPG — declared so the hero never shifts. */
+export const EDITORIAL_SIZE = Object.freeze({ width: 1344, height: 756 });
+
 const FAVICON =
-  "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230F766E'/><path d='M18 4 8.5 18.2H14l-1.6 9.4L25.5 12h-6.2z' fill='white'/></svg>";
+  "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'><rect x='2' y='2' width='60' height='60' rx='16' fill='%230B4F4A'/><circle cx='43' cy='20' r='11' fill='%23F59E0B' fill-opacity='0.2'/><circle cx='43' cy='20' r='5.8' fill='%23FBBF24'/><path d='M12 45.5C18.5 38.8 29.5 35.8 42.5 36.6C47.8 36.9 51.8 38.2 54 39.6' stroke='%232DD4BF' stroke-width='3' stroke-linecap='round'/><path d='M33.2 12.5L16.8 34.4H28.4L25.2 51.5L43.6 28.4H31.8L33.2 12.5Z' fill='white'/></svg>";
 
 const FONT_LINK =
   'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap';
 
 const NAV = [
   { href: '/', label: 'หน้าแรก' },
+  { href: '/dc-charge/', label: 'ตู้ DC' },
   { href: '/ev-charging-tou/', label: 'ค่าไฟชาร์จ' },
+  { href: '/used-ev/', label: 'EV มือสอง' },
   { href: '/solar-roi/', label: 'โซลาร์ + EV' },
   { href: '/compare/', label: 'เทียบรถทั้งหมด' },
+  { href: '/guides/', label: 'คู่มือ' },
 ];
 
-const BOLT_SVG =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2.5 5 13.5h5.2l-1.2 8 8-11.4h-5.4z"/></svg>';
+function brandLogoImg(link) {
+  return `<img src="${link('/assets/images/logo-mark.svg')}" alt="โลโก้ EVSolarThai" width="40" height="40" decoding="async">`;
+}
+
+function brandWordmark(siteName) {
+  if (siteName === 'EVSolarThai') {
+    return '<span class="brand-ev">EV</span><span class="brand-solar">Solar</span><span class="brand-thai">Thai</span>';
+  }
+  return esc(siteName);
+}
 
 /** Internal fallback links used when no affiliate URL is configured. */
 const TOOL_LINKS = [
+  {
+    href: '/dc-charge/',
+    title: 'เทียบค่าชาร์จ DC ทุกค่าย',
+    copy: 'เลือก SoC เริ่ม–สิ้นสุด แล้วดูว่าค่ายไหนถูกที่สุดในรอบนั้น พร้อมเวลาและค่าไฟต่อ กม.',
+  },
+  {
+    href: '/used-ev/',
+    title: 'EV มือสองกับแบตเหลือกี่ %',
+    copy: 'ใส่ราคาที่ประกาศขายกับ SoH จริง แล้วเทียบต้นทุน 5 ปีกับป้ายแดงและรถน้ำมัน',
+  },
   {
     href: '/ev-charging-tou/',
     title: 'ค่าไฟชาร์จ EV ต่อเดือน',
@@ -96,6 +152,52 @@ const TOOL_LINKS = [
   },
 ];
 
+/** Route -> editorial shot, so a tool card and its hero page share one visual. */
+const TOOL_IMAGES = Object.freeze({
+  '/dc-charge/': EDITORIAL_IMAGES.dcCharge,
+  '/used-ev/': EDITORIAL_IMAGES.usedEv,
+  '/ev-charging-tou/': EDITORIAL_IMAGES.touMeter,
+  '/solar-roi/': EDITORIAL_IMAGES.solarEv,
+  '/compare/': EDITORIAL_IMAGES.compareRoad,
+});
+
+/** The five tool cards on the home and charging pages. */
+const QUICK_TOOLS = [
+  {
+    href: '/dc-charge/',
+    title: 'เทียบค่าชาร์จ DC ทุกค่าย',
+    copy: 'เลือก SoC เริ่ม–สิ้นสุดและช่วง Peak/Off-Peak แล้วดูว่าค่ายไหนถูกที่สุด ค่าไฟต่อครั้ง ต่อ กม. และเวลาชาร์จจริง',
+  },
+  {
+    href: '/used-ev/',
+    title: 'EV มือสอง + สุขภาพแบต (SoH)',
+    copy: 'ใส่ราคาที่ประกาศขายกับ SoH จริง เทียบต้นทุน 5 ปีกับป้ายแดงและรถน้ำมัน พร้อมเผื่อความเสี่ยงแบต',
+  },
+  {
+    href: '/ev-charging-tou/',
+    title: 'ค่าไฟชาร์จ TOU vs มิเตอร์ปกติ',
+    copy: 'ชาร์จเต็ม 0–100% กี่บาท, 20–80% กี่บาท, เปลี่ยนมิเตอร์ TOU คุ้มไหม และค่าไฟต่อเดือนของคุณ',
+  },
+  {
+    href: '/solar-roi/',
+    title: 'โซลาร์รูฟ + EV คืนทุนกี่ปี',
+    copy: 'ส่วนลดค่าไฟรายเดือน กระแสเงินสดสะสม 25 ปี และจุดคืนทุนเมื่อชาร์จ EV กลางวันด้วยพลังงานแสงอาทิตย์',
+  },
+  {
+    href: '/compare/',
+    title: 'เทียบรถ EV vs น้ำมันทุกคู่',
+    copy: 'ค้นหาและกรองตามแบรนด์/เซกเมนต์ พร้อมผลคำนวณสรุปทุกคู่ ไม่ต้องกรอกข้อมูลเอง',
+  },
+];
+
+/** The four calculators the home page shows as a balanced 2×2 grid. */
+const HOME_CALCULATORS = Object.freeze([
+  '/dc-charge/',
+  '/ev-charging-tou/',
+  '/used-ev/',
+  '/solar-roi/',
+]);
+
 /**
  * Build the site UI factory.
  * @param {{EVS:Array, ICES:Array, SITE:string, SITE_NAME:string, ADSENSE:string, META:object, YEAR:number}} config
@@ -104,6 +206,16 @@ export function createUi(config) {
   const { EVS, ICES, SITE_BASE, SITE_NAME, ADSENSE, META, YEAR } = config;
   const BASE_PATH = String(config.BASE_PATH || '').replace(/\/+$/, '');
   const link = createLinker(BASE_PATH);
+  /** Owners paste these in data/monetization.json — empty means "render nothing". */
+  const GOOGLE_VERIFICATION = String(config.googleSiteVerification || '').trim();
+  const GA_ID = String(config.gaMeasurementId || '').trim();
+  const analyticsTags = GA_ID
+    ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${esc(GA_ID)}"></script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${esc(GA_ID)}');</script>`
+    : '';
+  const adsenseTag = ADSENSE
+    ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${esc(ADSENSE)}" crossorigin="anonymous"></script>`
+    : '';
 
   const POPULAR = [
     ['byd-dolphin', 'toyota-yaris-ativ'],
@@ -119,8 +231,37 @@ export function createUi(config) {
     }))
     .filter((pair) => pair.ev && pair.ice);
 
-  function layout({ title, description, path, body, page, bodyAttrs = '', scripts = '', jsonld = '' }) {
+  /** Absolute URL for one of the editorial JPEGs — always carries the base path. */
+  function imageUrl(file) {
+    return `${SITE_BASE.replace(/\/+$/, '')}/assets/images/${file}`;
+  }
+
+  /** 16:9 card thumbnail: lazy, intrinsically sized, cropped by CSS. */
+  function thumb(image, className = 'tool-thumb') {
+    return `<span class="${className}"><img src="${link(`/assets/images/${image.file}`)}" alt="${esc(image.alt)}" width="${EDITORIAL_SIZE.width}" height="${EDITORIAL_SIZE.height}" loading="lazy" decoding="async"></span>`;
+  }
+
+  /** Hero photograph for the editorial split (text left, image right). */
+  function heroImage(image) {
+    if (!image) return '';
+    return `<figure class="hero-visual">
+        <img class="hero-image" src="${link(`/assets/images/${image.file}`)}" alt="${esc(image.alt)}" width="${EDITORIAL_SIZE.width}" height="${EDITORIAL_SIZE.height}" fetchpriority="high" decoding="async">
+      </figure>`;
+  }
+
+  function layout({
+    title,
+    description,
+    path,
+    body,
+    page,
+    bodyAttrs = '',
+    scripts = '',
+    jsonld = '',
+    image = null,
+  }) {
     const canonical = `${SITE_BASE}${path === '/' ? '/' : path}`;
+    const ogImage = image ? imageUrl(image.file) : `${SITE_BASE}/assets/og-default.svg`;
     return `<!doctype html>
 <html lang="th">
 <head>
@@ -130,7 +271,7 @@ export function createUi(config) {
 <meta name="description" content="${esc(truncate(description))}">
 <link rel="canonical" href="${esc(canonical)}">
 <meta name="robots" content="index,follow,max-image-preview:large">
-<meta name="theme-color" content="#0F766E">
+${GOOGLE_VERIFICATION ? `<meta name="google-site-verification" content="${esc(GOOGLE_VERIFICATION)}">\n` : ''}<meta name="theme-color" content="#0F766E">
 <meta name="author" content="${esc(SITE_NAME)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(SITE_NAME)}">
@@ -138,8 +279,9 @@ export function createUi(config) {
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(truncate(description))}">
 <meta property="og:url" content="${esc(canonical)}">
-<meta property="og:image" content="${esc(`${SITE_BASE}/assets/og-default.svg`)}">
-<meta name="twitter:card" content="summary_large_image">
+<meta property="og:image" content="${esc(ogImage)}">
+${image ? `<meta property="og:image:width" content="${EDITORIAL_SIZE.width}">\n<meta property="og:image:height" content="${EDITORIAL_SIZE.height}">\n<meta property="og:image:alt" content="${esc(image.alt)}">\n` : ''}<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${esc(ogImage)}">
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(truncate(description))}">
 <link rel="icon" href="${FAVICON}">
@@ -149,14 +291,14 @@ export function createUi(config) {
 <link rel="stylesheet" href="${link('/assets/style.css')}">
 ${scripts}
 ${jsonld}
-</head>
+${analyticsTags ? `${analyticsTags}\n` : ''}${adsenseTag ? `${adsenseTag}\n` : ''}</head>
 <body data-page="${page}" data-base-path="${esc(BASE_PATH)}"${bodyAttrs}>
 <a class="sr-only" href="#main">ข้ามไปที่เนื้อหาหลัก</a>
 <header class="site-header">
   <div class="container">
     <a class="brand" href="${link('/')}">
-      <span class="brand-mark" aria-hidden="true">${BOLT_SVG}</span>
-      <span class="brand-name">${esc(SITE_NAME)}<small>คำนวณ EV · ไฟ · โซลาร์</small></span>
+      <span class="brand-mark" aria-hidden="true">${brandLogoImg(link)}</span>
+      <span class="brand-name">${brandWordmark(SITE_NAME)}<small>คำนวณ EV · ไฟ · โซลาร์</small></span>
     </a>
     <nav class="nav" aria-label="เมนูหลัก">
       ${NAV.map((item) => {
@@ -174,8 +316,8 @@ ${body}
     <div class="footer-grid">
       <div>
         <a class="brand" href="${link('/')}">
-          <span class="brand-mark" aria-hidden="true">${BOLT_SVG}</span>
-          <span class="brand-name">${esc(SITE_NAME)}<small>ข้อมูลเพื่อการตัดสินใจ ไม่ใช่ใบเสนอราคา</small></span>
+          <span class="brand-mark" aria-hidden="true">${brandLogoImg(link)}</span>
+          <span class="brand-name">${brandWordmark(SITE_NAME)}<small>ข้อมูลเพื่อการตัดสินใจ ไม่ใช่ใบเสนอราคา</small></span>
         </a>
         <p class="small muted">เครื่องมือคำนวณต้นทุนรถ EV ค่าไฟชาร์จ และโซลาร์รูฟสำหรับคนไทย — คำนวณในเบราว์เซอร์ของคุณ ไม่มีการเก็บข้อมูล</p>
       </div>
@@ -183,7 +325,9 @@ ${body}
         <h4>เครื่องมือ</h4>
         <ul>
           <li><a href="${link('/')}">EV vs ICE 5–10 ปี</a></li>
+          <li><a href="${link('/dc-charge/')}">เทียบค่าชาร์จ DC</a></li>
           <li><a href="${link('/ev-charging-tou/')}">ค่าไฟชาร์จ TOU</a></li>
+          <li><a href="${link('/used-ev/')}">EV มือสอง + SoH</a></li>
           <li><a href="${link('/solar-roi/')}">โซลาร์ + EV ROI</a></li>
           <li><a href="${link('/compare/')}">เทียบรถทุกคู่</a></li>
         </ul>
@@ -227,28 +371,34 @@ ${body}
     return `<div class="cta-grid">${cards}</div>`;
   }
 
+  /** One tool card: editorial thumbnail (when the route has a shot), title, copy. */
+  function toolLinkCard(item) {
+    const image = TOOL_IMAGES[item.href];
+    return `<a class="tool-link" href="${link(item.href)}">
+        ${image ? `${thumb(image)}\n        ` : ''}<strong>${esc(item.title)}</strong>
+        <span>${esc(item.copy)}</span>
+      </a>`;
+  }
+
   /** Internal tool links — the honest fallback when no affiliate URL is set. */
   function toolLinks(items = TOOL_LINKS) {
     return `<div class="tool-links">
-      ${items
-        .map(
-          (item) => `<a class="tool-link" href="${link(item.href)}">
-        <strong>${esc(item.title)}</strong>
-        <span>${esc(item.copy)}</span>
-      </a>`,
-        )
-        .join('\n      ')}
+      ${items.map(toolLinkCard).join('\n      ')}
     </div>`;
   }
 
   /** Affiliate cards when configured, otherwise clean internal links. */
-  function decisionLinks(keys) {
+  function decisionLinks(keys, items) {
     const cards = ctaCards(keys);
-    return cards || toolLinks();
+    return cards || toolLinks(items);
   }
 
-  function adSlot() {
+  function adSlot(slotKey = 'inArticle') {
     if (!ADSENSE) return '';
+    const slotId = String(config.monetization?.adsenseSlots?.[slotKey] || '').trim();
+    if (slotId) {
+      return `<div class="ad-slot"><ins class="adsbygoogle" style="display:block" data-ad-client="${esc(ADSENSE)}" data-ad-slot="${esc(slotId)}" data-ad-format="auto" data-full-width-responsive="true"></ins><script>(adsbygoogle=window.adsbygoogle||[]).push({});</script></div>`;
+    }
     return `<div class="ad-slot" data-ad-client="${esc(ADSENSE)}"><span class="small muted">โฆษณา</span></div>`;
   }
 
@@ -457,18 +607,7 @@ ${body}
 
   function quickToolCards() {
     return `<div class="tool-links three">
-      <a class="tool-link" href="${link('/ev-charging-tou/')}">
-        <strong>ค่าไฟชาร์จ TOU vs มิเตอร์ปกติ</strong>
-        <span>ชาร์จเต็ม 0–100% กี่บาท, 20–80% กี่บาท, เปลี่ยนมิเตอร์ TOU คุ้มไหม และค่าไฟต่อเดือนของคุณ</span>
-      </a>
-      <a class="tool-link" href="${link('/solar-roi/')}">
-        <strong>โซลาร์รูฟ + EV คืนทุนกี่ปี</strong>
-        <span>ส่วนลดค่าไฟรายเดือน กระแสเงินสดสะสม 25 ปี และจุดคืนทุนเมื่อชาร์จ EV กลางวันด้วยพลังงานแสงอาทิตย์</span>
-      </a>
-      <a class="tool-link" href="${link('/compare/')}">
-        <strong>เทียบรถ EV vs น้ำมันทุกคู่</strong>
-        <span>ค้นหาและกรองตามแบรนด์/เซกเมนต์ พร้อมผลคำนวณสรุปทุกคู่ ไม่ต้องกรอกข้อมูลเอง</span>
-      </a>
+      ${QUICK_TOOLS.map(toolLinkCard).join('\n      ')}
     </div>`;
   }
 
@@ -490,18 +629,48 @@ ${body}
     </a>`;
   }
 
-  function popularComparisons() {
-    return `<div class="compare-grid">
-    ${POPULAR.map((pair) => compareCard(pair.ev, pair.ice)).join('\n    ')}
-    <a class="compare-card view-all" href="${link('/compare/')}">
-      <span class="compare-vs">ดูทั้งหมด ${EVS.length * ICES.length} คู่</span>
-      <span class="compare-meta">ค้นหา · กรองตามแบรนด์และเซกเมนต์</span>
-    </a>
-  </div>`;
+  /** Home "other calculators": four cards, 2×2 on desktop, one per row on a phone. */
+  function calculatorCards() {
+    const items = HOME_CALCULATORS.map((href) => TOOL_LINKS.find((item) => item.href === href)).filter(
+      Boolean,
+    );
+    return `<div class="tool-links quad">
+      ${items.map(toolLinkCard).join('\n      ')}
+    </div>`;
+  }
+
+  /**
+   * Home popular pairs as a compact text-only grid. The old version gave every
+   * pair the same `hero-compare-road.jpg` thumbnail, which read as eight
+   * identical images; a name plus one honest line is easier to scan.
+   */
+  function popularComparisonLinks() {
+    return `<div class="compare-links">
+      ${POPULAR.map((pair) => {
+        const result = calcEvVsIce({ ev: pair.ev, ice: pair.ice, annualKm: 15000, years: 10 });
+        return `<a class="compare-link" href="${link(`/compare/${pair.ev.slug}-vs-${pair.ice.slug}/`)}">
+        <span class="compare-link-vs">${esc(pair.ev.name)} <em>vs</em> ${esc(pair.ice.name)}</span>
+        <span class="compare-link-meta">${esc(pair.ev.segment)} · ${esc(breakEvenPill(result))}</span>
+      </a>`;
+      }).join('\n      ')}
+    </div>`;
+  }
+
+  /** Quiet text-only link list — where a wall of thumbnails would be noise. */
+  function linkList(items = TOOL_LINKS) {
+    return `<div class="text-links">
+      ${items.map((item) => `<a href="${link(item.href)}">${esc(item.title)}</a>`).join('\n      ')}
+    </div>`;
+  }
+
+  /** Affiliate cards when configured, otherwise the quiet text link list. */
+  function decisionTextLinks(keys, items = TOOL_LINKS) {
+    return ctaCards(keys) || linkList(items);
   }
 
   return {
     layout,
+    heroImage,
     ctaCards,
     toolLinks,
     decisionLinks,
@@ -512,8 +681,11 @@ ${body}
     tcoTableShell,
     resultTabs,
     quickToolCards,
+    calculatorCards,
     compareCard,
-    popularComparisons,
+    popularComparisonLinks,
+    linkList,
+    decisionTextLinks,
     rangeCard,
     roadTripCard,
     verdictInner,

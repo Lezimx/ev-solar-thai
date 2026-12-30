@@ -5,13 +5,31 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { calcEvVsIce } from '../src/calc.mjs';
+import { calcEvVsIce, calculateDcNetworks, formatNumber, FUEL_PRICES } from '../src/calc.mjs';
+import { createUi } from '../src/ui.mjs';
 import { cashflowBar, compareSummary, roadTripInner, lineSummary } from '../src/view.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIST = join(ROOT, 'dist');
 const SITE = 'https://lezimx.github.io/ev-solar-thai';
-const EXPECTED_PAIRS = 12 * 10;
+const EXPECTED_EVS = 20;
+const EXPECTED_ICES = 15;
+const EXPECTED_PAIRS = EXPECTED_EVS * EXPECTED_ICES;
+const GUIDE_SLUGS = [
+  'tou-meter-guide',
+  'dc-charging-networks-thailand',
+  'solar-roof-ev-sizing',
+  'used-ev-buying-guide',
+  'ev-insurance-guide',
+];
+/** The three guides the home page features, in display order. */
+const HOME_GUIDE_SLUGS = [
+  'ev-insurance-guide',
+  'tou-meter-guide',
+  'dc-charging-networks-thailand',
+];
+/** 7 hubs (home, dc-charge, charging, used-ev, solar, compare, guides) + 5 guides + every pair. */
+const EXPECTED_PAGES = 7 + GUIDE_SLUGS.length + EXPECTED_PAIRS;
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/u;
 
 /** @type {Map<string,string>} relative posix path -> html */
@@ -68,19 +86,24 @@ before(async () => {
 /* build shape                                                        */
 /* ------------------------------------------------------------------ */
 
-test('build exits 0 and reports 124 pages', () => {
-  assert.match(buildStdout, /124 HTML pages/);
-  assert.match(buildStdout, /124 sitemap URLs/);
+test('build exits 0 and reports every page', () => {
+  assert.match(buildStdout, new RegExp(`${EXPECTED_PAGES} HTML pages`));
+  assert.match(buildStdout, new RegExp(`${EXPECTED_PAGES} sitemap URLs`));
   assert.match(buildStdout, new RegExp(`base path: ${BASE}`), 'build must report the deployment base path');
 });
 
-test('dist contains all 124 pages: 4 hubs + 120 comparisons', () => {
-  assert.equal(pages.size, 124);
+test('dist contains all pages: 7 hubs + 5 guides + 300 comparisons', () => {
+  assert.equal(pages.size, EXPECTED_PAGES);
+  assert.equal(EXPECTED_PAGES, 312);
   assert.ok(pages.has('index.html'));
+  assert.ok(pages.has('dc-charge/index.html'));
   assert.ok(pages.has('ev-charging-tou/index.html'));
+  assert.ok(pages.has('used-ev/index.html'));
   assert.ok(pages.has('solar-roi/index.html'));
   assert.ok(pages.has('compare/index.html'));
+  assert.ok(pages.has('guides/index.html'));
   assert.equal(comparePages().length, EXPECTED_PAIRS);
+  assert.equal(EXPECTED_PAIRS, 300);
 });
 
 test('every EV x ICE combination has exactly one page', () => {
@@ -94,13 +117,13 @@ test('every EV x ICE combination has exactly one page', () => {
   }
 });
 
-test('sitemap.xml is valid and lists exactly 124 absolute URLs', () => {
+test('sitemap.xml is valid and lists exactly 312 absolute URLs', () => {
   assert.ok(sitemap.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
   assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
 
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  assert.equal(locs.length, 124);
-  assert.equal(new Set(locs).size, 124, 'sitemap URLs must be unique');
+  assert.equal(locs.length, EXPECTED_PAGES);
+  assert.equal(new Set(locs).size, EXPECTED_PAGES, 'sitemap URLs must be unique');
   locs.forEach((loc) => {
     assert.ok(loc.startsWith(SITE), `non-absolute loc: ${loc}`);
     assert.ok(loc.startsWith(`${SITE}/`), `loc must live under the base path: ${loc}`);
@@ -109,7 +132,15 @@ test('sitemap.xml is valid and lists exactly 124 absolute URLs', () => {
   assert.match(sitemap, /<loc>https:\/\/lezimx\.github\.io\/ev-solar-thai\/<\/loc>/);
 
   const paths = locs.map((loc) => loc.slice(SITE.length));
-  for (const expected of ['/', '/ev-charging-tou/', '/solar-roi/', '/compare/']) {
+  for (const expected of [
+    '/',
+    '/dc-charge/',
+    '/ev-charging-tou/',
+    '/used-ev/',
+    '/solar-roi/',
+    '/compare/',
+    '/guides/',
+  ]) {
     assert.ok(paths.includes(expected), `sitemap missing ${expected}`);
   }
 });
@@ -227,13 +258,13 @@ test('every JSON-LD block on every page parses as JSON', () => {
   }
 });
 
-test('embedded vehicle data is valid JSON with 12 EVs and 10 ICEs', () => {
+test('embedded vehicle data is valid JSON with 20 EVs and 15 ICEs', () => {
   const html = pages.get('index.html');
   const match = html.match(/<script type="application\/json" id="vehicle-data">([\s\S]*?)<\/script>/);
   assert.ok(match, 'vehicle-data script missing on home');
   const data = JSON.parse(match[1]);
-  assert.equal(data.evs.length, 12);
-  assert.equal(data.ices.length, 10);
+  assert.equal(data.evs.length, EXPECTED_EVS);
+  assert.equal(data.ices.length, EXPECTED_ICES);
 });
 
 /* ------------------------------------------------------------------ */
@@ -295,7 +326,7 @@ test('tool pages ship the interactive calculator hooks', () => {
   }
 });
 
-test('compare directory lists all 120 pairs and exposes filter controls', () => {
+test('compare directory lists all 300 pairs and exposes filter controls', () => {
   const html = pages.get('compare/index.html');
   const links = [
     ...html.matchAll(
@@ -390,7 +421,7 @@ test('every calculator exposes the resale (depreciation) toggle, on by default',
 
 test('home and every comparison page pre-render an honest neutral verdict', () => {
   const targets = [['index.html', pages.get('index.html')], ...comparePages()];
-  assert.equal(targets.length, 121);
+  assert.equal(targets.length, EXPECTED_PAIRS + 1);
 
   for (const [path, html] of targets) {
     const verdict = html.match(
@@ -448,9 +479,9 @@ test('the result panel uses one side-by-side table instead of the 8 KPI cards', 
 /* v3.1 — three result tabs + GitHub Pages base path                  */
 /* ------------------------------------------------------------------ */
 
-test('home and all 120 comparison pages ship the three accessible result tabs', () => {
+test('home and all 300 comparison pages ship the three accessible result tabs', () => {
   const targets = [['index.html', pages.get('index.html')], ...comparePages()];
-  assert.equal(targets.length, 121);
+  assert.equal(targets.length, EXPECTED_PAIRS + 1);
 
   const panel = (html, key) => {
     const start = html.indexOf(`id="tco-panel-${key}"`);
@@ -523,7 +554,7 @@ test('canonical, Open Graph, asset and body URLs carry the GitHub Pages base pat
   for (const expected of [
     `<link rel="canonical" href="${SITE}/">`,
     `<meta property="og:url" content="${SITE}/">`,
-    `<meta property="og:image" content="${SITE}/assets/og-default.svg">`,
+    `<meta property="og:image" content="${SITE}/assets/images/hero-ev-home.jpg">`,
     `<link rel="stylesheet" href="${BASE}/assets/style.css">`,
     `<script type="module" src="${BASE}/assets/app.js">`,
     `<body data-page="tco" data-base-path="${BASE}"`,
@@ -582,9 +613,9 @@ test('the cashflow caption follows the payment mode: never ค่างวด in
 /* v3 — road trip simulator, road tax, HEV shortcut, LINE summary     */
 /* ------------------------------------------------------------------ */
 
-test('home and all 120 comparison pages pre-render the road trip simulator', () => {
+test('home and all 300 comparison pages pre-render the road trip simulator', () => {
   const targets = [['index.html', pages.get('index.html')], ...comparePages()];
-  assert.equal(targets.length, 121);
+  assert.equal(targets.length, EXPECTED_PAIRS + 1);
 
   for (const [path, html] of targets) {
     assert.match(
@@ -765,7 +796,7 @@ test('no dead promo cards are rendered while affiliate URLs are empty', () => {
     // The space is filled by clean internal tool links instead.
     assert.ok(home.includes(`class="tool-link" href="${withBase('/ev-charging-tou/')}"`));
     assert.ok(home.includes(`class="tool-link" href="${withBase('/solar-roi/')}"`));
-    assert.ok(home.includes(`class="tool-link" href="${withBase('/compare/')}"`));
+    assert.ok(home.includes(`class="btn btn-ghost" href="${withBase('/compare/')}"`));
   }
 });
 
@@ -838,13 +869,15 @@ test('each page has a single h1, a title and a description', () => {
 });
 
 test('no page depends on external JavaScript or CSS packages', () => {
+  const allowedScript = (src) =>
+    src.startsWith(`${BASE}/assets/`) ||
+    (Boolean(monetization.gaMeasurementId) && src.startsWith('https://www.googletagmanager.com/')) ||
+    (Boolean(monetization.adsenseClient) &&
+      src.startsWith('https://pagead2.googlesyndication.com/'));
   for (const [path, html] of pages) {
     const scripts = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
     scripts.forEach((src) => {
-      assert.ok(
-        src.startsWith(`${BASE}/assets/`),
-        `unexpected external script in ${path}: ${src}`,
-      );
+      assert.ok(allowedScript(src), `unexpected external script in ${path}: ${src}`);
     });
     const styles = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
     styles.forEach((href) => {
@@ -855,4 +888,1096 @@ test('no page depends on external JavaScript or CSS packages', () => {
     });
   }
   assert.ok(!appJs.includes('import('), 'client scripts must stay static ESM imports');
+});
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 1 — dataset expansion                                      */
+/* ------------------------------------------------------------------ */
+
+test('the expanded dataset keeps the existing schema and stays duplicate-free', () => {
+  assert.equal(vehicleData.evs.length, EXPECTED_EVS);
+  assert.equal(vehicleData.ices.length, EXPECTED_ICES);
+
+  const slugs = [...vehicleData.evs, ...vehicleData.ices].map((vehicle) => vehicle.slug);
+  const names = [...vehicleData.evs, ...vehicleData.ices].map((vehicle) => vehicle.name);
+  assert.equal(new Set(slugs).size, slugs.length, 'vehicle slugs must be unique');
+  assert.equal(new Set(names).size, names.length, 'vehicle names must be unique');
+
+  const evKeys = [
+    'slug',
+    'brand',
+    'model',
+    'name',
+    'segment',
+    'price',
+    'batteryKwh',
+    'efficiencyKwhPer100km',
+    'insuranceYear',
+    'maintenanceYear',
+    'roadTaxYear',
+    'seats',
+    'acChargingKw',
+    'dcChargingKw',
+    'popularity',
+  ];
+  for (const ev of vehicleData.evs) {
+    for (const key of evKeys) {
+      assert.ok(ev[key] !== undefined && ev[key] !== null, `${ev.slug} is missing ${key}`);
+    }
+    assert.match(ev.slug, /^[a-z0-9-]+$/, `bad slug: ${ev.slug}`);
+    assert.ok(ev.price >= 400000 && ev.price <= 4000000, `${ev.slug} price out of Thai market range`);
+    assert.ok(ev.batteryKwh >= 30 && ev.batteryKwh <= 120, `${ev.slug} battery kWh implausible`);
+    assert.ok(
+      ev.efficiencyKwhPer100km >= 10 && ev.efficiencyKwhPer100km <= 26,
+      `${ev.slug} efficiency implausible`,
+    );
+    assert.ok(ev.dcChargingKw >= 40 && ev.dcChargingKw <= 300, `${ev.slug} DC power implausible`);
+    assert.ok(ev.roadTaxYear >= 250 && ev.roadTaxYear <= 1000, `${ev.slug} EV road tax out of band`);
+    assert.ok(ev.insuranceYear > 0 && ev.maintenanceYear > 0, `${ev.slug} running cost missing`);
+  }
+
+  const iceKeys = [
+    'slug',
+    'brand',
+    'model',
+    'name',
+    'segment',
+    'price',
+    'kmPerL',
+    'fuelType',
+    'insuranceYear',
+    'maintenanceYear',
+    'roadTaxYear',
+    'seats',
+    'popularity',
+  ];
+  for (const ice of vehicleData.ices) {
+    for (const key of iceKeys) {
+      assert.ok(ice[key] !== undefined && ice[key] !== null, `${ice.slug} is missing ${key}`);
+    }
+    assert.match(ice.slug, /^[a-z0-9-]+$/, `bad slug: ${ice.slug}`);
+    assert.ok(ice.price >= 400000 && ice.price <= 3000000, `${ice.slug} price out of Thai market range`);
+    assert.ok(ice.kmPerL >= 10 && ice.kmPerL <= 30, `${ice.slug} km/L implausible`);
+    assert.ok(
+      Object.prototype.hasOwnProperty.call(FUEL_PRICES, ice.fuelType),
+      `${ice.slug} uses an unknown fuel type: ${ice.fuelType}`,
+    );
+    assert.ok(ice.roadTaxYear >= 1000 && ice.roadTaxYear <= 5000, `${ice.slug} road tax out of band`);
+  }
+});
+
+test('the Wave 1 high-search models are present and render comparison pages', () => {
+  const newEvs = [
+    'geely-ex5',
+    'deepal-s05',
+    'jaecoo-j6',
+    'aion-v',
+    'zeekr-x',
+    'chery-omoda-c5-ev',
+    'wuling-cloud-ev',
+    'mg-s5-ev',
+  ];
+  const newIces = [
+    'toyota-yaris-cross-hev',
+    'toyota-corolla-altis-hev',
+    'mazda-cx-30',
+    'honda-crv-ehev',
+    'mitsubishi-triton',
+  ];
+
+  for (const slug of newEvs) {
+    const ev = vehicleData.evs.find((vehicle) => vehicle.slug === slug);
+    assert.ok(ev, `missing new EV: ${slug}`);
+    assert.ok(ev.batteryKwh > 0 && ev.dcChargingKw > 0);
+  }
+  for (const slug of newIces) {
+    const ice = vehicleData.ices.find((vehicle) => vehicle.slug === slug);
+    assert.ok(ice, `missing new ICE/HEV: ${slug}`);
+    assert.ok(ice.kmPerL > 0);
+  }
+
+  // BYD Sealion 7 was already in v3 — the expansion must not duplicate it.
+  assert.equal(vehicleData.evs.filter((vehicle) => vehicle.slug === 'byd-sealion-7').length, 1);
+  assert.equal(vehicleData.evs.filter((vehicle) => vehicle.slug === 'byd-atto-3').length, 1);
+
+  assert.ok(pages.has('compare/geely-ex5-vs-toyota-yaris-cross-hev/index.html'));
+  assert.ok(pages.has('compare/zeekr-x-vs-honda-crv-ehev/index.html'));
+  assert.ok(pages.has('compare/mg-s5-ev-vs-mitsubishi-triton/index.html'));
+});
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 1 — /guides/ hub and four Thai guides                      */
+/* ------------------------------------------------------------------ */
+
+const GUIDE_URLS = [['guides/index.html', '/guides/']].concat(
+  GUIDE_SLUGS.map((slug) => [`guides/${slug}/index.html`, `/guides/${slug}/`]),
+);
+
+test('the guides hub and five Thai guides ship unique SEO metadata', () => {
+  assert.equal(GUIDE_URLS.length, 6);
+  const titles = new Set();
+  const descriptions = new Set();
+
+  for (const [path, url] of GUIDE_URLS) {
+    const html = pages.get(path);
+    assert.ok(html, `missing ${path}`);
+    assert.match(html, /<html lang="th">/);
+
+    const title = html.match(/<title>([^<]+)<\/title>/)?.[1];
+    assert.ok(title && title.length > 20, `weak title in ${path}`);
+    assert.ok(title.includes('EVSolarThai'), `title must name the site: ${path}`);
+    titles.add(title);
+
+    const desc = html.match(/<meta name="description" content="([^"]+)">/)?.[1];
+    assert.ok(desc && desc.length >= 80, `weak description in ${path}`);
+    assert.ok(desc.length <= 166, `description too long in ${path} (${desc.length})`);
+    descriptions.add(desc);
+
+    assert.ok(html.includes(`<link rel="canonical" href="${SITE}${url}">`), `bad canonical in ${path}`);
+    assert.ok(html.includes(`<meta property="og:url" content="${SITE}${url}">`), `bad og:url in ${path}`);
+    assert.ok(html.includes('<meta property="og:title"'));
+    assert.ok(html.includes('<meta property="og:description"'));
+    assert.ok(html.includes('og:locale" content="th_TH"'));
+    assert.ok(html.includes('og:image"'), `missing og:image in ${path}`);
+    assert.equal((html.match(/<h1[ >]/g) || []).length, 1, `${path} needs exactly one h1`);
+    assert.ok(!html.includes('href="//'), `${path} has a protocol-relative link`);
+  }
+
+  assert.equal(titles.size, GUIDE_URLS.length, 'guide titles must be unique');
+  assert.equal(descriptions.size, GUIDE_URLS.length, 'guide descriptions must be unique');
+});
+
+test('every guide carries Article + FAQPage + BreadcrumbList JSON-LD', () => {
+  for (const slug of GUIDE_SLUGS) {
+    const html = pages.get(`guides/${slug}/index.html`);
+    const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(
+      (match) => JSON.parse(match[1]),
+    );
+
+    const article = blocks.find((block) => block['@type'] === 'Article');
+    assert.ok(article, `${slug} is missing Article JSON-LD`);
+    assert.ok(article.headline.length > 20, `${slug} headline too short`);
+    assert.equal(article.inLanguage, 'th');
+    assert.match(article.datePublished, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(article.dateModified, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(article.author['@type'], 'Organization');
+    assert.equal(article.publisher.name, 'EVSolarThai');
+    assert.equal(article.mainEntityOfPage['@id'], `${SITE}/guides/${slug}/`);
+
+    const faq = blocks.find((block) => block['@type'] === 'FAQPage');
+    assert.ok(faq, `${slug} is missing FAQPage JSON-LD`);
+    assert.ok(faq.mainEntity.length >= 5, `${slug} needs at least five FAQs`);
+    faq.mainEntity.forEach((item) => {
+      assert.equal(item['@type'], 'Question');
+      assert.ok(item.name.length > 8);
+      assert.equal(item.acceptedAnswer['@type'], 'Answer');
+      assert.ok(item.acceptedAnswer.text.length > 20);
+    });
+
+    const crumb = blocks.find((block) => block['@type'] === 'BreadcrumbList');
+    assert.ok(crumb, `${slug} is missing BreadcrumbList JSON-LD`);
+    assert.equal(crumb.itemListElement.length, 3);
+    assert.equal(crumb.itemListElement[2].item, `${SITE}/guides/${slug}/`);
+  }
+});
+
+test('guide pages link to the calculators and comparison pages behind the base path', () => {
+  const expectations = {
+    'tou-meter-guide': [
+      '/ev-charging-tou/',
+      '/compare/geely-ex5-vs-toyota-yaris-cross-hev/',
+      '/guides/dc-charging-networks-thailand/',
+    ],
+    'dc-charging-networks-thailand': ['/ev-charging-tou/', '/compare/', '/guides/tou-meter-guide/'],
+    'solar-roof-ev-sizing': [
+      '/solar-roi/',
+      '/compare/byd-atto-3-vs-toyota-corolla-cross-hev/',
+      '/guides/tou-meter-guide/',
+    ],
+    'used-ev-buying-guide': [
+      '/compare/',
+      '/compare/mg4-electric-vs-honda-city-ehev/',
+      '/guides/dc-charging-networks-thailand/',
+    ],
+    'ev-insurance-guide': [
+      '/',
+      '/used-ev/',
+      '/compare/',
+      '/guides/used-ev-buying-guide/',
+    ],
+  };
+
+  for (const [slug, links] of Object.entries(expectations)) {
+    const html = pages.get(`guides/${slug}/index.html`);
+    for (const href of links) {
+      assert.ok(html.includes(`href="${withBase(href)}"`), `${slug} is missing a link to ${href}`);
+    }
+    assert.ok(html.includes('class="tool-link"') || html.includes('class="cta-card"'), `${slug} has no CTA slot`);
+  }
+});
+
+test('the main navigation and the home page link to /guides/', () => {
+  const guidesHref = `href="${withBase('/guides/')}"`;
+  assert.ok(pages.get('index.html').includes(guidesHref), 'home must link to /guides/');
+  assert.ok(pages.get('index.html').includes('คู่มือที่ควรอ่านก่อนตัดสินใจ'), 'home needs a guides section');
+  assert.ok(pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ/index.html').includes(guidesHref));
+  assert.ok(pages.get('guides/tou-meter-guide/index.html').includes(guidesHref));
+  assert.ok(
+    pages.get('index.html').includes(`<a href="${withBase('/guides/')}">คู่มือ</a>`),
+    'the header nav must carry the guides link',
+  );
+  const cards = [...pages.get('guides/index.html').matchAll(/class="guide-card" href="([^"]+)"/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(cards, GUIDE_SLUGS.map((slug) => withBase(`/guides/${slug}/`)));
+});
+
+test('sitemap lists the guides hub and all five guide URLs', () => {
+  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
+  for (const [, url] of GUIDE_URLS) {
+    assert.ok(locs.includes(`${SITE}${url}`), `sitemap is missing ${url}`);
+  }
+  assert.equal(locs.filter((loc) => loc.startsWith(`${SITE}/guides/`)).length, 6);
+  assert.match(sitemap, /<loc>https:\/\/lezimx\.github\.io\/ev-solar-thai\/guides\/<\/loc>/);
+});
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 1 — GSC / GA4 hooks                                        */
+/* ------------------------------------------------------------------ */
+
+const UI_CTX = {
+  EVS: vehicleData.evs,
+  ICES: vehicleData.ices,
+  SITE_BASE: SITE,
+  BASE_PATH: BASE,
+  SITE_NAME: 'EVSolarThai',
+  ADSENSE: '',
+  META: vehicleData.meta,
+  YEAR: 2026,
+  monetization,
+};
+
+test('google-site-verification and GA4 tags render only when configured', () => {
+  assert.equal(monetization.googleSiteVerification, '', 'default verification token must stay empty');
+  assert.equal(monetization.gaMeasurementId, '', 'default GA id must stay empty');
+
+  const layoutFor = (extra) =>
+    createUi({ ...UI_CTX, ...extra }).layout({
+      title: 'ทดสอบ meta verification',
+      description: 'หน้าทดสอบการเรนเดอร์ meta tag และสคริปต์ analytics',
+      path: '/',
+      page: 'tco',
+      body: '<p>ทดสอบ</p>',
+    });
+
+  const bare = layoutFor({});
+  assert.ok(!bare.includes('google-site-verification'), 'no verification tag without a token');
+  assert.ok(!bare.includes('googletagmanager'), 'no GA snippet without a measurement id');
+
+  const verified = layoutFor({ googleSiteVerification: 'abc123XYZ789' });
+  assert.ok(
+    verified.includes('<meta name="google-site-verification" content="abc123XYZ789">'),
+    'verification token must render verbatim',
+  );
+  assert.ok(!verified.includes('googletagmanager'), 'verification alone must not load GA');
+
+  const analytics = layoutFor({ gaMeasurementId: 'G-TEST12345' });
+  assert.ok(
+    analytics.includes('https://www.googletagmanager.com/gtag/js?id=G-TEST12345'),
+    'GA4 loader must carry the measurement id',
+  );
+  assert.ok(analytics.includes("gtag('config','G-TEST12345')"), 'GA4 config call missing');
+  assert.ok(!analytics.includes('google-site-verification'), 'GA alone must not add verification');
+
+  const both = layoutFor({ googleSiteVerification: 'abc123XYZ789', gaMeasurementId: 'G-TEST12345' });
+  assert.ok(both.includes('google-site-verification') && both.includes('googletagmanager'));
+
+  for (const [path, html] of pages) {
+    assert.ok(!html.includes('google-site-verification'), `${path} renders an unconfigured verification tag`);
+    assert.ok(!html.includes('googletagmanager'), `${path} loads GA without a measurement id`);
+  }
+});
+
+test('AdSense loads only when a publisher id is configured', () => {
+  assert.equal(monetization.adsenseClient, '', 'publisher id must stay empty in the repo');
+
+  const bareUi = createUi(UI_CTX);
+  assert.equal(bareUi.adSlot(), '', 'the slot collapses while unconfigured');
+  const bareLayout = bareUi.layout({
+    title: 'ทดสอบ AdSense',
+    description: 'หน้าทดสอบการเรนเดอร์สคริปต์โฆษณาเมื่อยังไม่ตั้งค่า publisher id',
+    path: '/',
+    page: 'tco',
+    body: '<p>ทดสอบ</p>',
+  });
+  assert.ok(!bareLayout.includes('pagead2.googlesyndication.com'));
+
+  const placeholderUi = createUi({ ...UI_CTX, ADSENSE: 'ca-pub-1111111111111111' });
+  const placeholder = placeholderUi.adSlot();
+  assert.ok(placeholder.includes('data-ad-client="ca-pub-1111111111111111"'));
+  assert.ok(!placeholder.includes('adsbygoogle'), 'a placeholder must not fake a real ad unit');
+
+  const withSlotUi = createUi({
+    ...UI_CTX,
+    ADSENSE: 'ca-pub-1111111111111111',
+    monetization: {
+      ...monetization,
+      adsenseSlots: { ...monetization.adsenseSlots, inArticle: '9876543210' },
+    },
+  });
+  const unit = withSlotUi.adSlot();
+  assert.ok(unit.includes('<ins class="adsbygoogle"'), 'a configured slot id must render an ad unit');
+  assert.ok(unit.includes('data-ad-slot="9876543210"'));
+
+  const adsLayout = withSlotUi.layout({
+    title: 'ทดสอบ AdSense',
+    description: 'หน้าทดสอบการเรนเดอร์สคริปต์โฆษณาเมื่อตั้งค่า publisher id แล้ว',
+    path: '/',
+    page: 'tco',
+    body: '<p>ทดสอบ</p>',
+  });
+  assert.ok(
+    adsLayout.includes(
+      'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1111111111111111',
+    ),
+    'the AdSense loader must carry the publisher id',
+  );
+
+  for (const [path, html] of pages) {
+    assert.ok(!html.includes('adsbygoogle'), `${path} renders an ad unit without a publisher id`);
+    assert.ok(!html.includes('pagead2.googlesyndication.com'), `${path} loads AdSense unconfigured`);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 2 — interactive DC charging network comparator             */
+/* ------------------------------------------------------------------ */
+
+const DC_NAMES = [
+  'PTT EV Station PluZ',
+  'PEA VOLTA',
+  'Elexa',
+  'ReverSharger',
+  'Tesla Supercharger',
+  'EA Anywhere',
+];
+
+test('/dc-charge/ ships an interactive ranked DC comparator', () => {
+  const html = pages.get('dc-charge/index.html');
+  assert.ok(html, 'missing /dc-charge/');
+
+  for (const hook of [
+    'id="dc-ev"',
+    'id="dc-battery"',
+    'id="dc-kw"',
+    'id="dc-start"',
+    'id="dc-target"',
+    'data-dc-period',
+    'id="dc-verdict"',
+    'id="dc-kpis"',
+    'id="dc-table"',
+    'data-share',
+    'data-print',
+  ]) {
+    assert.ok(html.includes(hook), `dc-charge missing ${hook}`);
+  }
+  assert.match(html, /name="dc-period" value="peak" checked/, 'peak must be the default');
+  assert.match(html, /name="dc-period" value="offpeak"/);
+  assert.ok(html.includes('Peak') && html.includes('Off-Peak'));
+  assert.ok(html.includes('8%'), 'the ~8% charging loss must be stated');
+  assert.ok(html.includes('ตรวจในแอป'), 'tariffs must be flagged as approximate');
+
+  for (const name of DC_NAMES) {
+    assert.ok(html.includes(name), `dc-charge is missing the network ${name}`);
+  }
+
+  const table = html.slice(html.indexOf('id="dc-table"'));
+  const rows = [
+    ...table.matchAll(/<tr( class="highlight")?>\s*<th scope="row" class="row-label">(\d+)\. ([^<]+)/g),
+  ];
+  assert.equal(rows.length, DC_NAMES.length, 'one ranked row per network');
+  assert.deepEqual(
+    rows.map((row) => Number(row[2])),
+    [1, 2, 3, 4, 5, 6],
+    'the table must be ranked from cheapest to most expensive',
+  );
+  assert.ok(rows[0][1], 'the cheapest row must carry the highlight class');
+  assert.equal(rows[5][3].trim(), 'Tesla Supercharger', 'the priciest network sits last at peak');
+  assert.ok(html.includes('คุ้มสุดช่วงนี้'), 'the winner highlight must be visible');
+  assert.ok(html.includes('บาท/หน่วย') && html.includes('ต่อครั้ง'));
+  assert.ok(html.includes('กม.'), 'cost per km must be shown');
+});
+
+test('/dc-charge/ carries WebApplication + FAQPage JSON-LD and cross-links', () => {
+  const html = pages.get('dc-charge/index.html');
+  const blocks = [
+    ...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
+  ].map((match) => JSON.parse(match[1]));
+
+  const app = blocks.find((block) => block['@type'] === 'WebApplication');
+  assert.ok(app, 'missing WebApplication JSON-LD');
+  assert.equal(app.url, `${SITE}/dc-charge/`);
+  assert.equal(app.inLanguage, 'th');
+  assert.equal(app.offers.price, '0');
+
+  const faq = blocks.find((block) => block['@type'] === 'FAQPage');
+  assert.ok(faq, 'missing FAQPage JSON-LD');
+  assert.ok(faq.mainEntity.length >= 5, 'at least five FAQs');
+  faq.mainEntity.forEach((item) => {
+    assert.equal(item['@type'], 'Question');
+    assert.equal(item.acceptedAnswer['@type'], 'Answer');
+    assert.ok(item.acceptedAnswer.text.length > 30);
+  });
+
+  assert.ok(html.includes(`<link rel="canonical" href="${SITE}/dc-charge/">`));
+  assert.ok(html.includes(`<meta property="og:url" content="${SITE}/dc-charge/">`));
+  assert.ok(html.includes(`href="${withBase('/guides/dc-charging-networks-thailand/')}"`));
+  assert.ok(html.includes(`href="${withBase('/')}"`), 'must link back to the TCO calculator');
+});
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 2 — used EV & battery SoH calculator                       */
+/* ------------------------------------------------------------------ */
+
+test('/used-ev/ ships the SoH calculator with a three-way five-year comparison', () => {
+  const html = pages.get('used-ev/index.html');
+  assert.ok(html, 'missing /used-ev/');
+
+  for (const hook of [
+    'id="used-ev"',
+    'id="used-price"',
+    'id="used-soh"',
+    'id="used-age"',
+    'id="used-warranty"',
+    'id="used-km"',
+    'data-used-lifestyle',
+    'id="used-ice"',
+    'id="used-verdict"',
+    'id="used-kpis"',
+    'id="used-table"',
+    'data-share',
+  ]) {
+    assert.ok(html.includes(hook), `used-ev missing ${hook}`);
+  }
+  assert.match(html, /name="used-lifestyle" value="house-tou" checked/);
+  assert.match(html, /name="used-lifestyle" value="house-normal"/);
+  assert.match(html, /name="used-lifestyle" value="condo"/);
+  assert.ok(html.includes('68% ของราคาป้ายแดง'), 'the asking-price default must be explained');
+  assert.ok(html.includes('SoH'));
+
+  const verdict = html.slice(html.indexOf('id="used-verdict"'), html.indexOf('id="used-kpis"'));
+  assert.match(
+    verdict,
+    /class="verdict-pill (ev|ice)">(มือสองคุ้มกว่า|ป้ายแดงคุ้มกว่า|ระวังความเสี่ยงแบต)</,
+    'the verdict must be one of the three honest labels',
+  );
+  assert.equal(
+    (verdict.match(/<li>/g) || []).length,
+    3,
+    'the verdict must state exactly three input-derived reasons',
+  );
+  const benchmarkName = vehicleData.ices.find((vehicle) => vehicle.slug === 'toyota-yaris-cross-hev')?.name || '';
+  assert.ok(benchmarkName.length > 0);
+  assert.ok(
+    verdict.includes(benchmarkName),
+    'the verdict must name the ICE/HEV benchmark it compares against',
+  );
+
+  const tableStart = html.indexOf('id="used-table"');
+  const table = html.slice(tableStart, tableStart + 9000);
+  assert.ok(table.includes('EV มือสอง') && table.includes('EV ป้ายแดง'));
+  assert.ok(table.includes('ต้นทุนสุทธิ 5 ปี'));
+  assert.ok(table.includes('ค่าเสื่อม 5 ปี'));
+  assert.ok(table.includes('เผื่อความเสี่ยงแบต'));
+  assert.ok(html.includes(`href="${withBase('/guides/used-ev-buying-guide/')}"`), 'checklist link missing');
+});
+
+test('/used-ev/ carries WebApplication + FAQPage JSON-LD and collapses CTA slots', () => {
+  const html = pages.get('used-ev/index.html');
+  const blocks = [
+    ...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
+  ].map((match) => JSON.parse(match[1]));
+
+  const app = blocks.find((block) => block['@type'] === 'WebApplication');
+  assert.ok(app, 'missing WebApplication JSON-LD');
+  assert.equal(app.url, `${SITE}/used-ev/`);
+  assert.equal(app.inLanguage, 'th');
+
+  const faq = blocks.find((block) => block['@type'] === 'FAQPage');
+  assert.ok(faq, 'missing FAQPage JSON-LD');
+  assert.ok(faq.mainEntity.length >= 5);
+
+  assert.ok(html.includes(`<link rel="canonical" href="${SITE}/used-ev/">`));
+  assert.ok(html.includes('class="tool-link"'), 'the unconfigured CTA area must fall back to tool links');
+  if (allCtaUrlsEmpty) {
+    assert.equal((html.match(/class="cta-card/g) || []).length, 0);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* v4 Wave 2 — navigation, homepage and sitemap integration            */
+/* ------------------------------------------------------------------ */
+
+test('the header nav, home page, footer and sitemap expose both new tools', () => {
+  const navLink = (href, label) => new RegExp(`<a href="${href}"[^>]*>${label}</a>`);
+  const dcNav = navLink(withBase('/dc-charge/'), 'ตู้ DC');
+  const usedNav = navLink(withBase('/used-ev/'), 'EV มือสอง');
+
+  for (const path of [
+    'index.html',
+    'dc-charge/index.html',
+    'used-ev/index.html',
+    'ev-charging-tou/index.html',
+    'guides/index.html',
+    'compare/index.html',
+  ]) {
+    const html = pages.get(path);
+    assert.ok(dcNav.test(html), `${path} nav missing /dc-charge/`);
+    assert.ok(usedNav.test(html), `${path} nav missing /used-ev/`);
+  }
+
+  const home = pages.get('index.html');
+  assert.ok(home.includes('เครื่องคำนวณอื่นที่ใช้คู่กัน'), 'home needs the other-calculators section');
+  assert.ok(home.includes(`class="tool-link" href="${withBase('/dc-charge/')}"`));
+  assert.ok(home.includes(`class="tool-link" href="${withBase('/used-ev/')}"`));
+  assert.ok(home.includes(`href="${withBase('/guides/used-ev-buying-guide/')}"`));
+
+  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
+  assert.ok(locs.includes(`${SITE}/dc-charge/`), 'sitemap missing /dc-charge/');
+  assert.ok(locs.includes(`${SITE}/used-ev/`), 'sitemap missing /used-ev/');
+  assert.match(sitemap, /<loc>https:\/\/lezimx\.github\.io\/ev-solar-thai\/dc-charge\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/lezimx\.github\.io\/ev-solar-thai\/used-ev\/<\/loc>/);
+});
+
+test('the two relevant guides link into the new calculators', () => {
+  assert.ok(
+    pages.get('guides/dc-charging-networks-thailand/index.html').includes(`href="${withBase('/dc-charge/')}"`),
+    'the DC guide must link to the comparator',
+  );
+  assert.ok(
+    pages.get('guides/used-ev-buying-guide/index.html').includes(`href="${withBase('/used-ev/')}"`),
+    'the used-EV guide must link to the SoH calculator',
+  );
+});
+
+test('the mobile header stacks the nav into a full-width wrapping row', () => {
+  const navBlocks = css.match(/\.nav\s*\{[^}]*\}/g) || [];
+  assert.ok(navBlocks.some((block) => block.includes('overflow-x: auto')), 'desktop nav must still scroll');
+  assert.ok(navBlocks.some((block) => block.includes('min-width: 0')), 'nav must be allowed to shrink');
+
+  const start = css.indexOf('@media (max-width: 768px)');
+  assert.ok(start > -1, 'small-screen header tuning missing');
+  const next = css.indexOf('/* ---------- desktop density', start);
+  const block = css.slice(start, next > start ? next : start + 900);
+  assert.ok(block.includes('flex-direction: column'), 'the header must stack on mobile');
+  assert.ok(block.includes('align-items: stretch'), 'the stacked header must span the row');
+  assert.ok(block.includes('flex-wrap: wrap'), 'the mobile nav must wrap instead of clipping');
+  assert.ok(block.includes('width: 100%'), 'the mobile nav row must be full width');
+  assert.ok(block.includes('overflow: visible'), 'the active underline must not be clipped');
+});
+
+test('the client script wires both new calculators into the shared engine', () => {
+  assert.ok(appJs.includes('calculateDcNetworks'), 'app.js must import the DC calculator');
+  assert.ok(appJs.includes('calculateUsedEvTco'), 'app.js must import the used-EV calculator');
+  assert.ok(appJs.includes('initDcCharge') && appJs.includes('initUsedEv'));
+  assert.ok(appJs.includes("page === 'dc-charge'"));
+  assert.ok(appJs.includes("page === 'used-ev'"));
+  assert.ok(!appJs.includes('import('), 'client scripts must stay static ESM imports');
+});
+
+/* ------------------------------------------------------------------ */
+/* Milestone 4D — UI/UX audit fixes                                   */
+/* ------------------------------------------------------------------ */
+
+test('every guide table sits inside .table-wrap', () => {
+  const guidePages = [...pages.entries()].filter(([path]) => path.startsWith('guides/'));
+  assert.ok(guidePages.length >= 5, 'the guides hub plus four guides must exist');
+  for (const [path, html] of guidePages) {
+    const tables = (html.match(/<table\b/g) || []).length;
+    const wraps = (html.match(/<div class="table-wrap">/g) || []).length;
+    assert.equal(wraps, tables, `${path}: every <table> must be wrapped in .table-wrap`);
+  }
+});
+
+test('the guide grid, the article and .table-wrap can shrink below 375 px', () => {
+  const layoutBlock = css.match(/\.guide-layout\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(layoutBlock.includes('minmax(0, 1fr)'), 'the guide column must not be content-sized');
+  assert.ok(css.includes('.guide-layout > *'), 'grid children need an explicit min-width: 0');
+  assert.match(css, /\.guide-layout > \*\s*\{[^}]*min-width: 0/);
+
+  const articleBlock = css.match(/\.guide-article\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(articleBlock.includes('min-width: 0'), 'the article must be allowed to shrink');
+
+  const wrapBlock = css.match(/\.table-wrap\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(wrapBlock.includes('overflow-x: auto'), 'tables scroll inside their wrapper');
+  assert.ok(wrapBlock.includes('max-width: 100%'), 'the wrapper never exceeds its column');
+  assert.ok(wrapBlock.includes('min-width: 0'), 'the wrapper never forces its column wider');
+});
+
+test('the select hides the native arrow in every engine', () => {
+  const block = (css.match(/select\s*\{[^}]*\}/g) || []).find((rule) =>
+    rule.includes('background-image'),
+  );
+  assert.ok(block, 'the select with the custom chevron must exist');
+  assert.ok(block.includes('-webkit-appearance: none'), 'Safari needs -webkit-appearance');
+  assert.ok(block.includes('-moz-appearance: none'), 'Firefox needs -moz-appearance');
+  assert.ok(block.includes('appearance: none'), 'the standard property is required too');
+});
+
+test('the precomputed comparison table uses reader copy, not developer copy', () => {
+  assert.ok(
+    !pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ/index.html').includes(
+      'ตัวเลขคงที่สำหรับผู้อ่านและ Googlebot',
+    ),
+    'the developer-facing caption must be gone',
+  );
+  const note =
+    '<p class="table-note">สรุปตัวเลขเบื้องต้น — ปรับระยะทาง การชาร์จ และการผ่อนได้จากเครื่องคำนวณด้านล่าง</p>';
+  for (const [path, html] of comparePages()) {
+    const at = html.indexOf(note);
+    assert.ok(at > -1, `${path}: the subtitle must be a .table-note paragraph`);
+    assert.ok(
+      html.slice(at + note.length).trimStart().startsWith('<div class="table-wrap">'),
+      `${path}: the .table-note must sit directly above .table-wrap`,
+    );
+    assert.ok(
+      !html.includes('<caption>สรุปตัวเลขเบื้องต้น'),
+      `${path}: no clipped <caption> inside the table`,
+    );
+  }
+});
+
+test('a phone caps the table label column so the numbers stay visible', () => {
+  const start = css.indexOf('@media (max-width: 640px)');
+  assert.ok(start > -1, 'the 640 px table tuning is missing');
+  const block = css.slice(start, start + 420);
+  assert.ok(block.includes('.data-table th:first-child'), 'the first column must be targeted');
+  assert.ok(block.includes('max-width: 8.25rem'), 'the label column must be capped');
+  assert.ok(block.includes('min-width: 0'), 'the 9rem floor must be lifted on mobile');
+});
+
+test('the dynamic table subtitle lives above the scroller on both new tools', () => {
+  for (const [path, anchor] of [
+    ['dc-charge/index.html', 'id="dc-table"'],
+    ['used-ev/index.html', 'id="used-table"'],
+  ]) {
+    const html = pages.get(path);
+    const start = html.indexOf(anchor);
+    assert.ok(start > -1, `${path}: missing ${anchor}`);
+    const section = html.slice(start, html.indexOf('</table>', start));
+    assert.match(
+      section,
+      /<p class="table-note">[^<]+<\/p>\s*<div class="table-wrap">/,
+      `${path}: the subtitle must be a .table-note above .table-wrap`,
+    );
+    assert.ok(!section.includes('<caption'), `${path}: no clipped <caption> inside the table`);
+  }
+  assert.ok(css.includes('.table-note'), 'the .table-note style is missing');
+});
+
+test('the explanation bullets on /dc-charge/ follow the live calculation', () => {
+  const html = pages.get('dc-charge/index.html');
+  assert.ok(html.includes('id="dc-why"'), 'the bullets need a live host');
+
+  const ev = vehicleData.evs.find((vehicle) => vehicle.slug === 'byd-dolphin');
+  const inputs = {
+    batteryKwh: ev.batteryKwh,
+    dcChargingKw: ev.dcChargingKw,
+    efficiencyKwhPer100km: ev.efficiencyKwhPer100km,
+    startSoc: 20,
+    targetSoc: 80,
+  };
+  const peak = calculateDcNetworks({ ...inputs, period: 'peak' });
+
+  const start = html.indexOf('id="dc-why"');
+  const end = html.indexOf('ข้อจำกัดที่บอกตรง ๆ', start);
+  const host = html.slice(start, end > start ? end : start + 2600);
+  assert.equal((host.match(/<li>/g) || []).length, 4, 'the block keeps four bullets');
+  assert.ok(
+    host.includes(`${formatNumber(peak.energyFromGridKwh, 1)} kWh`),
+    'the metered kWh must come from the engine',
+  );
+  assert.ok(host.includes(peak.priciest.name), 'the priciest network must be named');
+  assert.ok(host.includes(`${formatNumber(peak.dcChargingKw)} kW`), 'the car DC limit must be stated');
+
+  assert.ok(appJs.includes("$('#dc-why')"), 'app.js must re-render the bullets');
+  assert.ok(appJs.includes('dcWhy(result, alternate)'), 'the renderer must receive both periods');
+  assert.ok(
+    appJs.includes("period === 'peak' ? 'offpeak' : 'peak'"),
+    'the alternate period must be recalculated on every change',
+  );
+});
+
+test('the five KPI cards share one desktop row on both new tools', () => {
+  const start = css.indexOf('@media (min-width: 1024px)');
+  assert.ok(start > -1, 'the desktop density block is missing');
+  const block = css.slice(start, start + 700);
+  assert.ok(
+    block.includes('grid-template-columns: repeat(5, minmax(0, 1fr))'),
+    'five equal columns are required',
+  );
+  assert.ok(block.includes('.kpi-grid#dc-kpis') && block.includes('.kpi-grid#used-kpis'));
+  for (const path of ['dc-charge/index.html', 'used-ev/index.html']) {
+    const html = pages.get(path);
+    assert.equal((html.match(/<div class="kpi">/g) || []).length, 5, `${path} must render five KPIs`);
+  }
+});
+
+test('the cashflow bar labels get room for long model names on desktop', () => {
+  const start = css.indexOf('@media (min-width: 1024px)');
+  const block = css.slice(start, start + 700);
+  assert.match(
+    block,
+    /\.cashflow-row\s*\{[^}]*8\.6rem/,
+    'the cashflow label column must be wider than the 5.6rem mobile value',
+  );
+});
+
+/* ------------------------------------------------------------------ */
+/* v5 Wave 1 — editorial imagery                                      */
+/* ------------------------------------------------------------------ */
+
+/** Page -> the one JPEG it leads with (hero on screen, og:image in the head). */
+const HERO_PAGES = [
+  ['index.html', 'hero-ev-home.jpg'],
+  ['dc-charge/index.html', 'hero-dc-charge.jpg'],
+  ['used-ev/index.html', 'hero-used-ev.jpg'],
+  ['solar-roi/index.html', 'hero-solar-ev.jpg'],
+  ['ev-charging-tou/index.html', 'hero-tou-meter.jpg'],
+  ['compare/index.html', 'hero-compare-road.jpg'],
+];
+
+/** Guide slug -> the cover its card and its article share. */
+const GUIDE_COVERS = [
+  ['tou-meter-guide', 'hero-tou-meter.jpg'],
+  ['dc-charging-networks-thailand', 'hero-dc-charge.jpg'],
+  ['solar-roof-ev-sizing', 'hero-solar-ev.jpg'],
+  ['used-ev-buying-guide', 'hero-used-ev.jpg'],
+  ['ev-insurance-guide', 'hero-used-ev.jpg'],
+];
+
+const THAI_TEXT = /[\u0E00-\u0E7F]/;
+
+test('all six editorial JPEGs are copied byte-for-byte into dist/assets/images', async () => {
+  for (const [, file] of HERO_PAGES) {
+    const built = join(DIST, 'assets', 'images', file);
+    const source = join(ROOT, 'assets', 'images', file);
+    assert.ok(existsSync(built), `missing dist/assets/images/${file}`);
+    assert.ok((await stat(built)).size > 100_000, `dist/assets/images/${file} looks truncated`);
+    assert.deepEqual(
+      await readFile(built),
+      await readFile(source),
+      `${file} must be copied verbatim`,
+    );
+  }
+});
+
+test('every hub renders its hero photo behind the base path with a Thai alt', () => {
+  for (const [path, file] of HERO_PAGES) {
+    const html = pages.get(path);
+    const figure = html.match(/<figure class="hero-visual">\s*<img class="hero-image" ([^>]+)>/);
+    assert.ok(figure, `${path} has no hero figure`);
+    const attrs = figure[1];
+    assert.ok(
+      attrs.includes(`src="${withBase(`/assets/images/${file}`)}"`),
+      `${path} hero must load ${file} behind ${BASE}`,
+    );
+    assert.ok(attrs.includes('fetchpriority="high"'), `${path} hero must load with high priority`);
+    assert.ok(
+      attrs.includes('width="1344"') && attrs.includes('height="756"'),
+      `${path} hero needs its intrinsic size`,
+    );
+    const alt = attrs.match(/alt="([^"]*)"/)?.[1] || '';
+    assert.ok(alt.length >= 30, `${path} hero alt is too short`);
+    assert.ok(THAI_TEXT.test(alt), `${path} hero alt must be Thai`);
+  }
+});
+
+test('every page emits og:image and the twitter large-image card', () => {
+  for (const [path, html] of pages) {
+    const og = html.match(/<meta property="og:image" content="([^"]+)">/)?.[1];
+    assert.ok(og, `${path} has no og:image`);
+    assert.ok(og.startsWith(`${SITE}/`), `${path} og:image must be absolute: ${og}`);
+    assert.ok(!og.slice('https://'.length).includes('//'), `${path} og:image has a double slash`);
+    const twitter = html.match(/<meta name="twitter:image" content="([^"]+)">/)?.[1];
+    assert.equal(twitter, og, `${path} twitter:image must match og:image`);
+    assert.ok(
+      html.includes('<meta name="twitter:card" content="summary_large_image">'),
+      `${path} needs the large twitter card`,
+    );
+  }
+});
+
+test('the six hubs and all 300 comparisons point og:image at their own photo', () => {
+  for (const [path, file] of HERO_PAGES) {
+    assert.ok(
+      pages.get(path).includes(`<meta property="og:image" content="${SITE}/assets/images/${file}">`),
+      `${path} og:image must be ${file}`,
+    );
+  }
+  for (const [path, html] of comparePages()) {
+    assert.ok(
+      html.includes(
+        `<meta property="og:image" content="${SITE}/assets/images/hero-compare-road.jpg">`,
+      ),
+      `${path} needs the road-trip og:image`,
+    );
+  }
+});
+
+test('guide cards and articles carry their 16:9 cover and the Article image', () => {
+  const hub = pages.get('guides/index.html');
+  assert.equal((hub.match(/class="guide-cover"/g) || []).length, 5, 'the hub needs five covers');
+  assert.ok(
+    (hub.match(/class="guide-cover"><img [^>]*loading="lazy"/g) || []).length === 5,
+    'every hub cover must be lazy',
+  );
+
+  for (const [slug, file] of GUIDE_COVERS) {
+    const html = pages.get(`guides/${slug}/index.html`);
+    assert.ok(html.includes('<figure class="article-cover">'), `${slug} has no article cover`);
+    assert.ok(
+      /<figure class="article-cover">\s*<img [^>]*loading="lazy"/.test(html),
+      `${slug} cover must stay lazy`,
+    );
+    assert.ok(
+      html.includes(`src="${withBase(`/assets/images/${file}`)}"`),
+      `${slug} cover must be ${file}`,
+    );
+    assert.ok(
+      html.includes(`<meta property="og:image" content="${SITE}/assets/images/${file}">`),
+      `${slug} og:image must be ${file}`,
+    );
+
+    const article = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+      .map((match) => JSON.parse(match[1]))
+      .find((block) => block['@type'] === 'Article');
+    assert.equal(article.image, `${SITE}/assets/images/${file}`, `${slug} Article image is wrong`);
+  }
+});
+
+test('the home calculator grid and guide strip carry lazy 16:9 thumbnails', () => {
+  const home = pages.get('index.html');
+  const thumbs = [...home.matchAll(/<span class="tool-thumb"><img ([^>]+)>/g)].map((match) => match[1]);
+  assert.equal(thumbs.length, 4, `the home page shows four calculator thumbnails, found ${thumbs.length}`);
+  thumbs.forEach((attrs) => {
+    assert.ok(attrs.includes('loading="lazy"'), 'tool thumbnails must be lazy');
+    assert.ok(attrs.includes('width="1344"') && attrs.includes('height="756"'));
+  });
+  for (const file of [
+    'hero-dc-charge.jpg',
+    'hero-tou-meter.jpg',
+    'hero-used-ev.jpg',
+    'hero-solar-ev.jpg',
+  ]) {
+    assert.ok(
+      home.includes(`src="${withBase(`/assets/images/${file}`)}"`),
+      `home is missing the ${file} calculator card`,
+    );
+  }
+  assert.ok(
+    !home.includes('hero-compare-road.jpg'),
+    'the popular-pairs grid must not repeat one thumbnail on every link',
+  );
+  assert.equal((home.match(/class="guide-cover"/g) || []).length, 3, 'home needs three guide covers');
+});
+
+test('the stylesheet turns the hero into a 58/42 split and crops photos to 16:9', () => {
+  assert.ok(css.includes('.hero-split'), 'hero split styles missing');
+  assert.match(css, /\.hero-image\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/, 'hero box must be 16:9');
+  assert.match(css, /\.hero-image\s*\{[^}]*object-fit:\s*cover/, 'hero photo must be cropped');
+  assert.match(css, /\.hero-image\s*\{[^}]*border-radius:\s*14px/, 'hero radius must be 14px');
+  assert.match(css, /\.hero-image\s*\{[^}]*max-height:\s*200px/, 'phones cap the stacked hero');
+
+  const desktop = css.indexOf('@media (min-width: 960px)');
+  assert.ok(desktop > -1, 'the desktop split breakpoint is missing');
+  const block = css.slice(desktop, desktop + 520);
+  assert.match(
+    block,
+    /grid-template-columns:\s*minmax\(0,\s*1\.38fr\)\s*minmax\(0,\s*1fr\)/,
+    'the 58/42 hero split is missing',
+  );
+  assert.ok(block.includes('max-height: none'), 'desktop must release the phone cap');
+  assert.match(block, /\.hero-split\.is-compact\s*\{[^}]*288px/, 'comparison heroes stay compact');
+
+  for (const token of ['.tool-thumb img', '.guide-cover img', '.article-cover img']) {
+    assert.ok(css.includes(token), `${token} styles missing`);
+  }
+});
+
+test('no hero or cover can overflow a 375px phone', () => {
+  assert.ok(!/\.hero-image\s*\{[^}]*width:\s*\d+px/.test(css), 'the hero width must stay fluid');
+  for (const [path, html] of pages) {
+    for (const tag of [...html.matchAll(/<img [^>]+>/g)].map((match) => match[0])) {
+      assert.ok(!/style="[^"]*width/.test(tag), `${path} has an inline image width`);
+      assert.ok(/\salt="[^"]+"/.test(tag), `${path} has an image without alt text`);
+      assert.ok(
+        /\swidth="\d+"/.test(tag) && /\sheight="\d+"/.test(tag),
+        `${path} has an image without an intrinsic size`,
+      );
+    }
+  }
+});
+
+
+/* ------------------------------------------------------------------ */
+/* Milestone 5 — fifth guide (EV insurance) + decluttered home        */
+/* ------------------------------------------------------------------ */
+
+test('the insurance guide opens with a four-point TL;DR and the five-question checklist', () => {
+  const html = pages.get('guides/ev-insurance-guide/index.html');
+
+  const tldr = html.match(/<div class="guide-tldr">([\s\S]*?)<\/div>/);
+  assert.ok(tldr, 'the insurance guide needs a TL;DR box');
+  assert.ok(tldr[1].includes('สรุปสั้น ๆ ก่อนอ่าน'), 'the TL;DR box needs its Thai heading');
+  const bullets = [...tldr[1].matchAll(/<li>/g)];
+  assert.ok(bullets.length >= 3 && bullets.length <= 4, `the TL;DR needs 3-4 bullets, found ${bullets.length}`);
+  assert.ok(
+    (tldr[1].match(/฿[\d,]+/g) || []).length >= 6,
+    'the TL;DR must carry concrete Thai Baht figures',
+  );
+
+  const steps = html.match(/<ol class="step-list">([\s\S]*?)<\/ol>/);
+  assert.ok(steps, 'the guide needs the pre-signature checklist');
+  assert.equal((steps[1].match(/<li>/g) || []).length, 5, 'the checklist must have exactly five questions');
+  for (const ask of [
+    'กระแทกใต้ท้อง',
+    'น้ำท่วม',
+    'หักค่าเสื่อมแบต',
+    'ซ่อมห้าง',
+    'Wallbox',
+    'ระบุชื่อผู้ขับ',
+  ]) {
+    assert.ok(html.includes(ask), `the guide must cover "${ask}"`);
+  }
+
+  for (const word of ['ทุนประกัน', 'ค่าเสียหายส่วนแรก', 'Deductible']) {
+    assert.ok(html.includes(word), `the glossary must explain "${word}" in plain Thai`);
+  }
+});
+
+test('every premium in the insurance comparison table comes from the vehicle data', () => {
+  const html = pages.get('guides/ev-insurance-guide/index.html');
+  const rows = [
+    ...html.matchAll(
+      /<th scope="row" class="row-label">(?:EV|ไฮบริด|น้ำมัน) · ([^<]+?) ฿([\d,]+)<\/th><td>฿([\d,]+)<\/td><td>฿([\d,]+)–฿([\d,]+)<\/td>/g,
+    ),
+  ];
+  assert.equal(rows.length, 8, 'the table pairs four EV rows with four ICE/HEV rows');
+
+  const all = [...vehicleData.evs, ...vehicleData.ices];
+  for (const [, name, price, premium, low, high] of rows) {
+    const vehicle = all.find((item) => item.name === name);
+    assert.ok(vehicle, `unknown vehicle in the table: ${name}`);
+    assert.equal(price, formatNumber(vehicle.price), `${name} price drifted from data/vehicles.json`);
+    assert.equal(
+      premium,
+      formatNumber(vehicle.insuranceYear),
+      `${name} premium must equal data/vehicles.json`,
+    );
+
+    const lowNum = Number(low.replace(/,/g, ''));
+    const highNum = Number(high.replace(/,/g, ''));
+    assert.ok(lowNum < highNum, `${name} renewal range is inverted`);
+    assert.ok(
+      lowNum >= vehicle.insuranceYear * 0.85 - 500 && highNum <= vehicle.insuranceYear * 0.95 + 500,
+      `${name} renewal must stay within 85-95% of the first-year premium`,
+    );
+  }
+
+  const ratio = (list) =>
+    (list.reduce((sum, item) => sum + item.insuranceYear / item.price, 0) / list.length) * 100;
+  assert.ok(
+    html.includes(`${formatNumber(ratio(vehicleData.evs), 1)}% ของราคารถ`),
+    'the average EV premium ratio must match the dataset',
+  );
+  assert.ok(
+    html.includes(`${formatNumber(ratio(vehicleData.ices), 1)}%`),
+    'the average ICE/HEV premium ratio must match the dataset',
+  );
+});
+
+test('the home page shows four calculators in a 2x2 grid', () => {
+  const home = pages.get('index.html');
+  const grid = home.match(/<div class="tool-links quad">([\s\S]*?)<\/div>/);
+  assert.ok(grid, 'the home page needs the four-card calculator grid');
+  const hrefs = [...grid[1].matchAll(/class="tool-link" href="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    hrefs,
+    ['/dc-charge/', '/ev-charging-tou/', '/used-ev/', '/solar-roi/'].map(withBase),
+    'the grid must show exactly the four calculators a buyer uses next',
+  );
+  assert.equal((grid[1].match(/class="tool-thumb"/g) || []).length, 4, 'one 16:9 thumbnail per card');
+  assert.match(
+    css,
+    /\.tool-links\.quad\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
+    'the 2x2 grid rules are missing',
+  );
+});
+
+test('the popular pairs are a compact text-only grid with one clear CTA', () => {
+  const home = pages.get('index.html');
+  assert.equal(
+    (home.match(/class="compare-card"/g) || []).length,
+    0,
+    'the home page must not stack the old compare cards',
+  );
+
+  const grid = home.match(/<div class="compare-links">([\s\S]*?)<\/div>/);
+  assert.ok(grid, 'the popular-pairs grid is missing');
+  const links = [...grid[1].matchAll(/<a class="compare-link" href="([^"]+)">/g)].map(
+    (match) => match[1],
+  );
+  assert.ok(links.length >= 6 && links.length <= 8, `expected 6-8 popular pairs, found ${links.length}`);
+  assert.equal(new Set(links).size, links.length, 'popular pairs must be unique');
+  links.forEach((href) => assert.ok(href.startsWith(`${withBase('/compare/')}`), `bad pair link: ${href}`));
+  assert.ok(!/<img/.test(grid[1]), 'the popular-pairs grid must stay image-free');
+
+  assert.ok(home.includes(`ดูครบทั้ง ${EXPECTED_PAIRS} คู่เทียบ`), 'the CTA must name the full pair count');
+  assert.ok(home.includes(`class="btn btn-ghost" href="${withBase('/compare/')}"`), 'the CTA must link to /compare/');
+});
+
+test('the home page features three guides and links to all five', () => {
+  const home = pages.get('index.html');
+  const cards = [...home.matchAll(/class="guide-card" href="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    cards,
+    HOME_GUIDE_SLUGS.map((slug) => withBase(`/guides/${slug}/`)),
+    'the home page must feature exactly three guides',
+  );
+  assert.equal((home.match(/class="guide-cover"/g) || []).length, 3);
+  assert.ok(
+    home.includes(`ดูคู่มือทั้งหมด ${GUIDE_SLUGS.length} เรื่อง`),
+    'the home page must link to the whole guide library with its count',
+  );
+  assert.match(
+    css,
+    /@media \(min-width: 1080px\)\s*\{\s*\.guide-grid\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/,
+    'the featured guides need a three-column row on desktop',
+  );
+
+  const hub = pages.get('guides/index.html');
+  assert.equal((hub.match(/class="guide-card"/g) || []).length, GUIDE_SLUGS.length);
+  assert.ok(hub.includes('ประกัน EV'), 'the guides hub intro must mention the insurance guide');
+});
+
+test('the decluttered home grids collapse to one column on a phone', () => {
+  assert.match(
+    css,
+    /\.compare-links\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    'the comparison links must start as one fluid column',
+  );
+  assert.match(
+    css,
+    /\.compare-link-vs\s*\{[^}]*overflow-wrap:\s*break-word/,
+    'pair names must wrap, not overflow',
+  );
+  assert.match(
+    css,
+    /\.compare-link-meta\s*\{[^}]*overflow-wrap:\s*break-word/,
+    'pair meta lines must wrap too',
+  );
+  assert.match(css, /\.compare-link\s*\{[^}]*min-width:\s*0/, 'a pair link must be allowed to shrink');
+  assert.ok(!/\.compare-link\s*\{[^}]*width:\s*\d+px/.test(css), 'no fixed width on a pair link');
+  assert.match(css, /\.text-links\s*\{[^}]*flex-wrap:\s*wrap/, 'the quiet link list must wrap on a phone');
 });

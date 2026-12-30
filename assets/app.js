@@ -6,6 +6,8 @@ import {
   calcEvVsIce,
   calcChargingCost,
   calcSolarRoi,
+  calculateDcNetworks,
+  calculateUsedEvTco,
   formatNumber,
   formatThb,
   DEFAULTS,
@@ -22,6 +24,13 @@ import {
   rangeCard,
   roadTripInner,
   lineSummary,
+  dcVerdictInner,
+  dcKpis,
+  dcTable,
+  dcWhy,
+  usedEvVerdictInner,
+  usedEvKpis,
+  usedEvTable,
   esc,
 } from './view.mjs';
 
@@ -991,6 +1000,233 @@ function renderSolarResults(r) {
 }
 
 /* ------------------------------------------------------------------ */
+/* DC charging network comparator                                     */
+/* ------------------------------------------------------------------ */
+
+function initDcCharge() {
+  const evSelect = $('#dc-ev');
+  if (!evSelect || !DATA?.evs?.length) return;
+  const batteryInput = $('#dc-battery');
+  const kwInput = $('#dc-kw');
+  const startInput = $('#dc-start');
+  const startOut = $('#dc-start-out');
+  const targetInput = $('#dc-target');
+  const targetOut = $('#dc-target-out');
+  const periodGroup = $('[data-dc-period]');
+  const state = applyUrlState();
+
+  const initialEv = findVehicle(DATA.evs, state.ev || document.body.dataset.defaultEv || 'byd-dolphin');
+  if (initialEv) evSelect.value = initialEv.slug;
+  if (batteryInput && Number(state.bat) > 0) batteryInput.value = String(Number(state.bat));
+  if (kwInput && Number(state.kw) > 0) kwInput.value = String(Number(state.kw));
+  if (startInput) {
+    startInput.value = String(numeric(state.from, 0, 100) ?? 20);
+    syncOutput(startInput, startOut);
+    paintRange(startInput);
+  }
+  if (targetInput) {
+    targetInput.value = String(numeric(state.to, 0, 100) ?? 80);
+    syncOutput(targetInput, targetOut);
+    paintRange(targetInput);
+  }
+  if (periodGroup) {
+    const radio = $(`input[value="${state.period === 'offpeak' ? 'offpeak' : 'peak'}"]`, periodGroup);
+    if (radio) radio.checked = true;
+  }
+
+  function currentPeriod() {
+    return periodGroup?.querySelector('input:checked')?.value === 'offpeak' ? 'offpeak' : 'peak';
+  }
+
+  function render() {
+    const ev = findVehicle(DATA.evs, evSelect.value) || DATA.evs[0];
+    const customBattery = numeric(batteryInput?.value, 5, 250);
+    const customKw = numeric(kwInput?.value, 5, 500);
+    const start = numeric(startInput?.value, 0, 100) ?? 20;
+    const target = numeric(targetInput?.value, 0, 100) ?? 80;
+    const period = currentPeriod();
+    const inputs = {
+      batteryKwh: customBattery ?? ev.batteryKwh,
+      dcChargingKw: customKw ?? ev.dcChargingKw,
+      efficiencyKwhPer100km: ev.efficiencyKwhPer100km,
+      startSoc: start,
+      targetSoc: target,
+    };
+    const result = calculateDcNetworks({ ...inputs, period });
+    const alternate = calculateDcNetworks({
+      ...inputs,
+      period: period === 'peak' ? 'offpeak' : 'peak',
+    });
+
+    const verdictHost = $('#dc-verdict');
+    if (verdictHost) {
+      verdictHost.className = 'verdict ev';
+      verdictHost.innerHTML = dcVerdictInner(result);
+    }
+    const kpiHost = $('#dc-kpis');
+    if (kpiHost) kpiHost.innerHTML = dcKpis(result);
+    const tableHost = $('#dc-table');
+    if (tableHost) tableHost.innerHTML = dcTable(result);
+    const whyHost = $('#dc-why');
+    if (whyHost) whyHost.innerHTML = dcWhy(result, alternate);
+
+    window.history.replaceState(
+      null,
+      '',
+      pageUrl({
+        ev: ev.slug,
+        bat: customBattery ?? '',
+        kw: customKw ?? '',
+        from: result.startSoc,
+        to: result.targetSoc,
+        period: result.period,
+      }),
+    );
+  }
+
+  const rerender = debounce(render, 40);
+  evSelect.addEventListener('change', rerender);
+  [batteryInput, kwInput].forEach((input) => input?.addEventListener('input', rerender));
+  if (periodGroup) periodGroup.addEventListener('change', rerender);
+  if (startInput) {
+    startInput.addEventListener('input', () => {
+      syncOutput(startInput, startOut);
+      paintRange(startInput);
+      rerender();
+    });
+  }
+  if (targetInput) {
+    targetInput.addEventListener('input', () => {
+      syncOutput(targetInput, targetOut);
+      paintRange(targetInput);
+      rerender();
+    });
+  }
+  wireGlobalActions(render);
+  render();
+}
+
+/* ------------------------------------------------------------------ */
+/* Used EV & battery SoH calculator                                   */
+/* ------------------------------------------------------------------ */
+
+function initUsedEv() {
+  const evSelect = $('#used-ev');
+  const iceSelect = $('#used-ice');
+  if (!evSelect || !iceSelect || !DATA?.evs?.length || !DATA?.ices?.length) return;
+  const priceInput = $('#used-price');
+  const sohInput = $('#used-soh');
+  const sohOut = $('#used-soh-out');
+  const ageInput = $('#used-age');
+  const warrantyInput = $('#used-warranty');
+  const kmInput = $('#used-km');
+  const kmOut = $('#used-km-out');
+  const lifestyleGroup = $('[data-used-lifestyle]');
+  const state = applyUrlState();
+
+  const initialEv = findVehicle(DATA.evs, state.ev || document.body.dataset.defaultEv || 'byd-atto-3');
+  const initialIce = findVehicle(DATA.ices, state.ice || document.body.dataset.defaultIce || 'toyota-yaris-cross-hev');
+  if (initialEv) evSelect.value = initialEv.slug;
+  if (initialIce) iceSelect.value = initialIce.slug;
+  let priceTouched = numeric(state.price, 0, 20000000) !== undefined;
+  if (priceInput && priceTouched) priceInput.value = String(Number(state.price));
+  if (sohInput) {
+    sohInput.value = String(numeric(state.soh, 50, 100) ?? 92);
+    syncOutput(sohInput, sohOut);
+    paintRange(sohInput);
+  }
+  if (ageInput && numeric(state.age, 0, 15) !== undefined) ageInput.value = String(Number(state.age));
+  if (warrantyInput && numeric(state.wty, 0, 12) !== undefined) warrantyInput.value = String(Number(state.wty));
+  if (kmInput) {
+    kmInput.value = String(numeric(state.km, 5000, 60000) ?? DEFAULTS.annualKm);
+    syncOutput(kmInput, kmOut);
+    paintRange(kmInput);
+  }
+  if (lifestyleGroup) {
+    const key = LIFESTYLES.some((item) => item.key === state.life) ? state.life : 'house-tou';
+    const radio = $(`input[value="${key}"]`, lifestyleGroup);
+    if (radio) radio.checked = true;
+  }
+
+  function currentLifestyle() {
+    const key = lifestyleGroup?.querySelector('input:checked')?.value;
+    return LIFESTYLES.some((item) => item.key === key) ? key : 'house-tou';
+  }
+
+  function render() {
+    const ev = findVehicle(DATA.evs, evSelect.value) || DATA.evs[0];
+    const ice = findVehicle(DATA.ices, iceSelect.value) || DATA.ices[0];
+    const result = calculateUsedEvTco({
+      ev,
+      ice,
+      askingPrice: numeric(priceInput?.value, 0, 20000000),
+      soh: numeric(sohInput?.value, 50, 100),
+      ageYears: numeric(ageInput?.value, 0, 15),
+      warrantyYears: numeric(warrantyInput?.value, 0, 12),
+      annualKm: numeric(kmInput?.value, 5000, 60000),
+      lifestyle: currentLifestyle(),
+    });
+    if (priceInput && !priceTouched) priceInput.value = String(result.askingPrice);
+
+    const verdictHost = $('#used-verdict');
+    if (verdictHost) {
+      verdictHost.className = `verdict ${result.verdict.tone}`;
+      verdictHost.innerHTML = usedEvVerdictInner(result);
+    }
+    const kpiHost = $('#used-kpis');
+    if (kpiHost) kpiHost.innerHTML = usedEvKpis(result);
+    const tableHost = $('#used-table');
+    if (tableHost) tableHost.innerHTML = usedEvTable(result);
+
+    window.history.replaceState(
+      null,
+      '',
+      pageUrl({
+        ev: ev.slug,
+        ice: ice.slug,
+        price: priceTouched ? result.askingPrice : '',
+        soh: result.soh,
+        age: result.ageYears,
+        wty: result.warrantyYears,
+        km: result.annualKm,
+        life: result.lifestyle.key,
+      }),
+    );
+  }
+
+  const rerender = debounce(render, 40);
+  evSelect.addEventListener('change', () => {
+    if (!priceTouched && priceInput) priceInput.value = '';
+    render();
+  });
+  iceSelect.addEventListener('change', rerender);
+  [ageInput, warrantyInput].forEach((input) => input?.addEventListener('input', rerender));
+  if (priceInput) {
+    priceInput.addEventListener('input', () => {
+      priceTouched = true;
+      rerender();
+    });
+  }
+  if (sohInput) {
+    sohInput.addEventListener('input', () => {
+      syncOutput(sohInput, sohOut);
+      paintRange(sohInput);
+      rerender();
+    });
+  }
+  if (kmInput) {
+    kmInput.addEventListener('input', () => {
+      syncOutput(kmInput, kmOut);
+      paintRange(kmInput);
+      rerender();
+    });
+  }
+  if (lifestyleGroup) lifestyleGroup.addEventListener('change', rerender);
+  wireGlobalActions(render);
+  render();
+}
+
+/* ------------------------------------------------------------------ */
 /* Compare directory filter                                           */
 /* ------------------------------------------------------------------ */
 
@@ -1033,6 +1269,8 @@ function boot() {
   if (page === 'tco' || page === 'compare-detail') initTco();
   if (page === 'charging') initCharging();
   if (page === 'solar') initSolar();
+  if (page === 'dc-charge') initDcCharge();
+  if (page === 'used-ev') initUsedEv();
   if (page === 'directory') initDirectory();
   $$('input[type="range"]').forEach(paintRange);
   if (!document.querySelector('.toast') && $$('[data-share]').length) {
