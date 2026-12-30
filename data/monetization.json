@@ -28,14 +28,14 @@
     "wallboxAffiliate": {
       "label": "ติดตั้ง Wallbox ที่บ้าน",
       "sublabel": "ช่างตรวจหน้างาน รับประกัน 2 ปี ชาร์จ 7 kW",
-      "url": "",
+      "url": "https://s.shopee.co.th/8VBfvnGXLu",
       "badge": "เริ่ม 15,900 บาท",
       "enabled": true
     },
     "solarQuote": {
       "label": "ขอใบเสนอราคาโซลาร์รูฟ",
       "sublabel": "เทียบ 3 บริษัทฟรี พร้อมคำนวณคืนทุนจริง",
-      "url": "",
+      "url": "https://s.shopee.co.th/gSobUd7cj",
       "badge": "คืนทุน 5–7 ปี",
       "enabled": true
     }
