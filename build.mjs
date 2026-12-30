@@ -212,6 +212,10 @@ async function main() {
   await copyAssets();
   await writeFile(join(DIST, 'sitemap.xml'), sitemap(), 'utf8');
   await writeFile(join(DIST, 'robots.txt'), robots(), 'utf8');
+  const hostname = new URL(SITE).hostname;
+  if (hostname && !hostname.endsWith('.github.io')) {
+    await writeFile(join(DIST, 'CNAME'), `${hostname}\n`, 'utf8');
+  }
 
   const htmlCount = await countHtml(DIST);
   const elapsed = Date.now() - BUILD_START;

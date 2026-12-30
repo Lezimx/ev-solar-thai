@@ -11,7 +11,10 @@ import { cashflowBar, compareSummary, roadTripInner, lineSummary } from '../src/
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIST = join(ROOT, 'dist');
-const SITE = 'https://lezimx.github.io/ev-solar-thai';
+const monetization = JSON.parse(await readFile(join(ROOT, 'data', 'monetization.json'), 'utf8'));
+const BASE = String(monetization.basePath || '').replace(/\/+$/, '');
+const RAW_SITE = String(monetization.siteUrl || 'https://evsolarthai.com').replace(/\/+$/, '');
+const SITE = BASE && !RAW_SITE.endsWith(BASE) ? `${RAW_SITE}${BASE}` : RAW_SITE;
 const EXPECTED_EVS = 20;
 const EXPECTED_ICES = 15;
 const EXPECTED_PAIRS = EXPECTED_EVS * EXPECTED_ICES;
@@ -45,13 +48,13 @@ const EXPECTED_INDEXABLE_PAIRS = vehicleData.evs.reduce(
   0,
 );
 const EXPECTED_SITEMAP_URLS = 8 + GUIDE_SLUGS.length + EXPECTED_INDEXABLE_PAIRS;
-const monetization = JSON.parse(await readFile(join(ROOT, 'data', 'monetization.json'), 'utf8'));
+// monetization loaded above
 const allCtaUrlsEmpty = Object.values(monetization.ctaLinks || {}).every(
   (link) => !String(link?.url || '').trim(),
 );
 
 /** Deployment prefix ("/ev-solar-thai" on GitHub Pages, "" on a root domain). */
-const BASE = String(monetization.basePath || '').replace(/\/+$/, '');
+// BASE loaded above
 const withBase = (path) => `${BASE}${path}`;
 
 function toPosix(path) {
@@ -94,7 +97,12 @@ before(async () => {
 test('build exits 0 and reports every page', () => {
   assert.match(buildStdout, new RegExp(`${EXPECTED_PAGES} HTML pages`));
   assert.match(buildStdout, new RegExp(`${EXPECTED_SITEMAP_URLS} sitemap URLs`));
-  assert.match(buildStdout, new RegExp(`base path: ${BASE}`), 'build must report the deployment base path');
+  const expectedBaseLabel = BASE ? BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '\\(root\\)';
+  assert.match(
+    buildStdout,
+    new RegExp(`base path: ${expectedBaseLabel}`),
+    'build must report the deployment base path',
+  );
 });
 
 test('dist contains all pages: 8 hubs + 5 guides + 300 comparisons', () => {
@@ -135,7 +143,7 @@ test('sitemap.xml is valid and lists only hubs, guides, and indexable pairs', ()
     assert.ok(loc.startsWith(`${SITE}/`), `loc must live under the base path: ${loc}`);
     assert.ok(!loc.slice('https://'.length).includes('//'), `double slash in loc: ${loc}`);
   });
-  assert.match(sitemap, /<loc>https:\/\/lezimx\.github\.io\/ev-solar-thai\/<\/loc>/);
+  assert.ok(sitemap.includes(`<loc>${SITE}/</loc>`), `sitemap must include ${SITE}/`);
 
   const paths = locs.map((loc) => loc.slice(SITE.length));
   for (const expected of [
@@ -555,8 +563,9 @@ test('the tab switcher is wired for clicks and arrow keys, and print reveals eve
   );
 });
 
-test('canonical, Open Graph, asset and body URLs carry the GitHub Pages base path', () => {
-  assert.equal(BASE, '/ev-solar-thai');
+test('canonical, Open Graph, asset and body URLs carry the configured siteUrl and base path', () => {
+  assert.equal(SITE, 'https://evsolarthai.com');
+  assert.equal(BASE, '');
   const home = pages.get('index.html');
   for (const expected of [
     `<link rel="canonical" href="${SITE}/">`,
@@ -1145,7 +1154,7 @@ test('sitemap lists the guides hub and all five guide URLs', () => {
     assert.ok(locs.includes(`${SITE}${url}`), `sitemap is missing ${url}`);
   }
   assert.equal(locs.filter((loc) => loc.startsWith(`${SITE}/guides/`)).length, 6);
-  assert.match(sitemap, /<loc>https:\/\/lezimx\.github\.io\/ev-solar-thai\/guides\/<\/loc>/);
+  assert.ok(sitemap.includes(`<loc>${SITE}/guides/</loc>`), `sitemap must include ${SITE}/guides/`);
 });
 
 /* ------------------------------------------------------------------ */
@@ -1458,8 +1467,8 @@ test('the header nav, home page, footer and sitemap expose both new tools', () =
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
   assert.ok(locs.includes(`${SITE}/dc-charge/`), 'sitemap missing /dc-charge/');
   assert.ok(locs.includes(`${SITE}/used-ev/`), 'sitemap missing /used-ev/');
-  assert.match(sitemap, /<loc>https:\/\/lezimx\.github\.io\/ev-solar-thai\/dc-charge\/<\/loc>/);
-  assert.match(sitemap, /<loc>https:\/\/lezimx\.github\.io\/ev-solar-thai\/used-ev\/<\/loc>/);
+  assert.ok(sitemap.includes(`<loc>${SITE}/dc-charge/</loc>`), `sitemap must include ${SITE}/dc-charge/`);
+  assert.ok(sitemap.includes(`<loc>${SITE}/used-ev/</loc>`), `sitemap must include ${SITE}/used-ev/`);
 });
 
 test('the two relevant guides link into the new calculators', () => {
@@ -2150,6 +2159,42 @@ test('P1 every guide includes a แหล่งข้อมูลอ้างอ
     assert.ok(
       refSection.includes('rel="noopener noreferrer"'),
       `${slug} external links must use rel="noopener noreferrer"`,
+    );
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Custom domain (evsolarthai.com) & CNAME                            */
+/* ------------------------------------------------------------------ */
+
+test('custom domain build emits dist/CNAME and uses https://evsolarthai.com everywhere with no lezimx.github.io or double slashes', async () => {
+  const cnamePath = join(DIST, 'CNAME');
+  assert.ok(existsSync(cnamePath), 'dist/CNAME must exist for custom domain');
+  const cnameRaw = await readFile(cnamePath, 'utf8');
+  assert.equal(cnameRaw.trim(), 'evsolarthai.com', 'dist/CNAME must equal evsolarthai.com');
+  assert.equal(cnameRaw, 'evsolarthai.com\n', 'dist/CNAME must end with a single newline');
+
+  assert.ok(!sitemap.includes('lezimx.github.io'), 'dist/sitemap.xml must not reference lezimx.github.io');
+  assert.ok(!robots.includes('lezimx.github.io'), 'dist/robots.txt must not reference lezimx.github.io');
+  assert.ok(robots.includes('Sitemap: https://evsolarthai.com/sitemap.xml'), 'dist/robots.txt must point to custom domain sitemap');
+
+  const home = pages.get('index.html');
+  assert.ok(
+    home.includes('<link rel="canonical" href="https://evsolarthai.com/">'),
+    'dist/index.html canonical must use https://evsolarthai.com/',
+  );
+  assert.ok(!home.includes('lezimx.github.io'), 'dist/index.html must not reference lezimx.github.io');
+
+  for (const [path, html] of pages) {
+    assert.ok(!html.includes('lezimx.github.io'), `${path} must not reference lezimx.github.io`);
+    const canonical = html.match(/<link rel="canonical" href="([^"]+)">/)?.[1] || '';
+    assert.ok(
+      canonical.startsWith('https://evsolarthai.com/'),
+      `${path} canonical must start with https://evsolarthai.com/, got ${canonical}`,
+    );
+    assert.ok(
+      !canonical.slice('https://'.length).includes('//'),
+      `${path} canonical has a double-slash path bug: ${canonical}`,
     );
   }
 });
