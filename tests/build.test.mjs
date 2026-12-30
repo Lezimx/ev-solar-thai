@@ -15,8 +15,8 @@ const monetization = JSON.parse(await readFile(join(ROOT, 'data', 'monetization.
 const BASE = String(monetization.basePath || '').replace(/\/+$/, '');
 const RAW_SITE = String(monetization.siteUrl || 'https://evsolarthai.com').replace(/\/+$/, '');
 const SITE = BASE && !RAW_SITE.endsWith(BASE) ? `${RAW_SITE}${BASE}` : RAW_SITE;
-const EXPECTED_EVS = 20;
-const EXPECTED_ICES = 15;
+const EXPECTED_EVS = 22;
+const EXPECTED_ICES = 17;
 const EXPECTED_PAIRS = EXPECTED_EVS * EXPECTED_ICES;
 const GUIDE_SLUGS = [
   'tou-meter-guide',
@@ -105,9 +105,9 @@ test('build exits 0 and reports every page', () => {
   );
 });
 
-test('dist contains all pages: 9 hubs + 5 guides + 300 comparisons', () => {
+test('dist contains all pages: 9 hubs + 5 guides + 374 comparisons', () => {
   assert.equal(pages.size, EXPECTED_PAGES);
-  assert.equal(EXPECTED_PAGES, 314);
+  assert.equal(EXPECTED_PAGES, 388);
   assert.ok(pages.has('index.html'));
   assert.ok(pages.has('dc-charge/index.html'));
   assert.ok(pages.has('ev-charging-tou/index.html'));
@@ -118,7 +118,7 @@ test('dist contains all pages: 9 hubs + 5 guides + 300 comparisons', () => {
   assert.ok(pages.has('compare/index.html'));
   assert.ok(pages.has('guides/index.html'));
   assert.equal(comparePages().length, EXPECTED_PAIRS);
-  assert.equal(EXPECTED_PAIRS, 300);
+  assert.equal(EXPECTED_PAIRS, 374);
 });
 
 test('every EV x ICE combination has exactly one page', () => {
@@ -275,7 +275,7 @@ test('every JSON-LD block on every page parses as JSON', () => {
   }
 });
 
-test('embedded vehicle data is valid JSON with 20 EVs and 15 ICEs', () => {
+test('embedded vehicle data is valid JSON with 22 EVs and 17 ICEs', () => {
   const html = pages.get('index.html');
   const match = html.match(/<script type="application\/json" id="vehicle-data">([\s\S]*?)<\/script>/);
   assert.ok(match, 'vehicle-data script missing on home');
@@ -343,7 +343,7 @@ test('tool pages ship the interactive calculator hooks', () => {
   }
 });
 
-test('compare directory lists all 300 pairs and exposes filter controls', () => {
+test('compare directory lists all 374 pairs and exposes filter controls', () => {
   const html = pages.get('compare/index.html');
   const links = [
     ...html.matchAll(
@@ -496,7 +496,7 @@ test('the result panel uses one side-by-side table instead of the 8 KPI cards', 
 /* v3.1 — three result tabs + GitHub Pages base path                  */
 /* ------------------------------------------------------------------ */
 
-test('home and all 300 comparison pages ship the three accessible result tabs', () => {
+test('home and all 374 comparison pages ship the three accessible result tabs', () => {
   const targets = [['index.html', pages.get('index.html')], ...comparePages()];
   assert.equal(targets.length, EXPECTED_PAIRS + 1);
 
@@ -631,7 +631,7 @@ test('the cashflow caption follows the payment mode: never ค่างวด in
 /* v3 — road trip simulator, road tax, HEV shortcut, LINE summary     */
 /* ------------------------------------------------------------------ */
 
-test('home and all 300 comparison pages pre-render the road trip simulator', () => {
+test('home and all 374 comparison pages pre-render the road trip simulator', () => {
   const targets = [['index.html', pages.get('index.html')], ...comparePages()];
   assert.equal(targets.length, EXPECTED_PAIRS + 1);
 
@@ -1732,7 +1732,7 @@ test('every page emits og:image and the twitter large-image card', () => {
   }
 });
 
-test('the six hubs and all 300 comparisons point og:image at their own photo', () => {
+test('the six hubs and all 374 comparisons point og:image at their own photo', () => {
   for (const [path, file] of HERO_PAGES) {
     assert.ok(
       pages.get(path).includes(`<meta property="og:image" content="${SITE}/assets/images/${file}">`),
@@ -2102,7 +2102,7 @@ test('P0 monetization: every active affiliate CTA block displays ลิงก์
 test('P1 /about/ page exists, is in sitemap, carries AboutPage JSON-LD, affiliate disclosure and official links', () => {
   const html = pages.get('about/index.html');
   assert.ok(html, 'dist/about/index.html must exist');
-  assert.equal(EXPECTED_SITEMAP_URLS, 200);
+  assert.equal(EXPECTED_SITEMAP_URLS, 248);
 
   const locs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
   assert.ok(locs.has(`${SITE}/about/`), 'sitemap.xml must include /about/');
@@ -2254,5 +2254,36 @@ test('AdSense readiness: dist/ads.txt is omitted when adsenseClient is empty', (
     existsSync(join(DIST, 'ads.txt')),
     hasClient,
     hasClient ? 'dist/ads.txt must exist when adsenseClient is set' : 'dist/ads.txt must not be emitted when adsenseClient is empty',
+  );
+});
+
+test('Top-searched 4 new Thai models: key pairs are built and indexed in sitemap.xml while mismatches stay noindex', () => {
+  const locs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
+
+  for (const slugPair of [
+    'tesla-model-y-vs-honda-crv-ehev',
+    'byd-m6-vs-toyota-veloz',
+    'byd-m6-vs-mitsubishi-xpander',
+    'byd-seal-vs-honda-civic-ehev',
+    'tesla-model-3-vs-honda-civic-ehev',
+  ]) {
+    const html = pages.get(`compare/${slugPair}/index.html`);
+    assert.ok(html, `missing built page compare/${slugPair}/index.html`);
+    assert.ok(
+      html.includes('<meta name="robots" content="index,follow,max-image-preview:large">'),
+      `${slugPair} must be indexable`,
+    );
+    assert.ok(locs.has(`${SITE}/compare/${slugPair}/`), `${slugPair} must be in sitemap.xml`);
+  }
+
+  const mismatchHtml = pages.get('compare/tesla-model-y-vs-nissan-almera/index.html');
+  assert.ok(mismatchHtml, 'missing built page compare/tesla-model-y-vs-nissan-almera/index.html');
+  assert.ok(
+    mismatchHtml.includes('<meta name="robots" content="noindex,follow">'),
+    'tesla-model-y-vs-nissan-almera must be noindex,follow',
+  );
+  assert.ok(
+    !locs.has(`${SITE}/compare/tesla-model-y-vs-nissan-almera/`),
+    'tesla-model-y-vs-nissan-almera must be absent from sitemap.xml',
   );
 });

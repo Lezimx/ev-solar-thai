@@ -356,6 +356,40 @@
       "acChargingKw": 7,
       "dcChargingKw": 120,
       "popularity": 81
+    },
+    {
+      "slug": "tesla-model-y",
+      "brand": "Tesla",
+      "model": "Model Y",
+      "name": "Tesla Model Y",
+      "segment": "SUV ขนาดกลาง (D-Segment)",
+      "price": 1749000,
+      "batteryKwh": 60,
+      "efficiencyKwhPer100km": 15.7,
+      "insuranceYear": 36000,
+      "maintenanceYear": 7500,
+      "roadTaxYear": 480,
+      "seats": 5,
+      "acChargingKw": 11,
+      "dcChargingKw": 170,
+      "popularity": 87
+    },
+    {
+      "slug": "byd-m6",
+      "brand": "BYD",
+      "model": "M6",
+      "name": "BYD M6",
+      "segment": "MPV 7 ที่นั่ง",
+      "price": 829900,
+      "batteryKwh": 55.4,
+      "efficiencyKwhPer100km": 16.2,
+      "insuranceYear": 24000,
+      "maintenanceYear": 7000,
+      "roadTaxYear": 360,
+      "seats": 7,
+      "acChargingKw": 7,
+      "dcChargingKw": 89,
+      "popularity": 83
     }
   ],
   "ices": [
@@ -583,6 +617,36 @@
       "roadTaxYear": 2100,
       "seats": 5,
       "popularity": 78
+    },
+    {
+      "slug": "honda-civic-ehev",
+      "brand": "Honda",
+      "model": "Civic e:HEV",
+      "name": "Honda Civic e:HEV",
+      "segment": "ซีดาน (C-Segment) ไฮบริด",
+      "price": 1099000,
+      "kmPerL": 23,
+      "fuelType": "Gasohol 91",
+      "insuranceYear": 23000,
+      "maintenanceYear": 13500,
+      "roadTaxYear": 2500,
+      "seats": 5,
+      "popularity": 89
+    },
+    {
+      "slug": "toyota-veloz",
+      "brand": "Toyota",
+      "model": "Veloz",
+      "name": "Toyota Veloz",
+      "segment": "MPV 7 ที่นั่ง",
+      "price": 795000,
+      "kmPerL": 14.5,
+      "fuelType": "Gasohol 91",
+      "insuranceYear": 19000,
+      "maintenanceYear": 12500,
+      "roadTaxYear": 1650,
+      "seats": 7,
+      "popularity": 77
     }
   ]
 }

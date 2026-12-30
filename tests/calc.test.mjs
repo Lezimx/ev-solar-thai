@@ -1318,6 +1318,11 @@ test('isIndexablePair filters pickups, extreme price gaps (>1.75x), and hatchbac
   assert.equal(isIndexablePair(ev('byd-dolphin'), ice('toyota-yaris-ativ')), true);
   assert.equal(isIndexablePair(ev('byd-atto-3'), ice('honda-hrv-ehev')), true);
   assert.equal(isIndexablePair(ev('byd-atto-3'), ice('mitsubishi-xpander')), true);
+  assert.equal(isIndexablePair(ev('tesla-model-y'), ice('honda-crv-ehev')), true);
+  assert.equal(isIndexablePair(ev('byd-m6'), ice('mitsubishi-xpander')), true);
+  assert.equal(isIndexablePair(ev('byd-m6'), ice('toyota-veloz')), true);
+  assert.equal(isIndexablePair(ev('byd-seal'), ice('honda-civic-ehev')), true);
+  assert.equal(isIndexablePair(ev('tesla-model-3'), ice('honda-civic-ehev')), true);
 
   // Pickups: excluded
   assert.equal(isIndexablePair(ev('neta-v-ii'), ice('mitsubishi-triton')), false);
@@ -1325,9 +1330,11 @@ test('isIndexablePair filters pickups, extreme price gaps (>1.75x), and hatchbac
 
   // Extreme price gap (> 1.75x): excluded
   assert.equal(isIndexablePair(ev('tesla-model-3'), ice('toyota-yaris-ativ')), false);
+  assert.equal(isIndexablePair(ev('tesla-model-y'), ice('nissan-almera')), false);
   assert.equal(isIndexablePair(ev('neta-v-ii'), ice('toyota-camry-hev')), false);
 
   // 7-seat MPV with small hatchback/eco EV: excluded
   assert.equal(isIndexablePair(ev('byd-dolphin'), ice('mitsubishi-xpander')), false);
+  assert.equal(isIndexablePair(ev('byd-dolphin'), ice('toyota-veloz')), false);
   assert.equal(isIndexablePair(ev('neta-v-ii'), ice('mitsubishi-xpander')), false);
 });
