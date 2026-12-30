@@ -91,6 +91,10 @@ export const EDITORIAL_IMAGES = Object.freeze({
     file: 'hero-compare-road.jpg',
     alt: 'รถ EV สีขาวกับรถไฮบริดสีเงินวิ่งคู่กันบนถนนภูเขาที่มีป่าไม้สองข้างทาง',
   }),
+  evInsurance: Object.freeze({
+    file: 'hero-used-ev.jpg',
+    alt: 'ประกันภัยรถ EV ในไทย เช็กทุนประกัน เงื่อนไขแบตเตอรี่ และเบี้ยต่ออายุ',
+  }),
 });
 
 /** Intrinsic size of every editorial JPG — declared so the hero never shifts. */
@@ -321,6 +325,7 @@ ${body}
           <span class="brand-name">${brandWordmark(SITE_NAME)}<small>ข้อมูลเพื่อการตัดสินใจ ไม่ใช่ใบเสนอราคา</small></span>
         </a>
         <p class="small muted">เครื่องมือคำนวณต้นทุนรถ EV ค่าไฟชาร์จ และโซลาร์รูฟสำหรับคนไทย — คำนวณในเบราว์เซอร์ของคุณ ไม่มีการเก็บข้อมูล</p>
+        <p class="small"><a href="${link('/about/')}">เกี่ยวกับเรา · วิธีคำนวณ</a></p>
       </div>
       <div>
         <h4>เครื่องมือ</h4>

@@ -14,6 +14,8 @@ import {
   USED_EV_DEFAULTS,
   FUEL_PRICES,
   TARIFFS,
+  HOME_CHARGE_EFFICIENCY,
+  DC_CHARGE_EFFICIENCY,
   SOLAR,
   FINANCE,
   RESALE,
@@ -1389,5 +1391,148 @@ export function createPages(ctx, ui) {
     });
   }
 
-  return { home, charging, solar, dcCharge, usedEv, compareIndex, compareDetail };
+  function about() {
+    const acLossPct = formatNumber((1 - HOME_CHARGE_EFFICIENCY) * 100, 0);
+    const dcLossPct = formatNumber((1 - DC_CHARGE_EFFICIENCY) * 100, 0);
+    const officialSources = [
+      {
+        name: 'การไฟฟ้านครหลวง (MEA)',
+        url: 'https://www.mea.or.th/',
+        note: 'อัตราค่าไฟฟ้า TOU, มิเตอร์บ้านอยู่อาศัย และเงื่อนไขการขอมิเตอร์ในเขตกรุงเทพฯ นนทบุรี สมุทรปราการ',
+      },
+      {
+        name: 'การไฟฟ้าส่วนภูมิภาค (PEA)',
+        url: 'https://www.pea.co.th/',
+        note: 'อัตราค่าไฟฟ้า TOU, ขั้นตอนขอขนานไฟโซลาร์รูฟ และข้อมูลเครือข่ายชาร์จ PEA VOLTA',
+      },
+      {
+        name: 'การไฟฟ้าฝ่ายผลิตแห่งประเทศไทย (กฟผ. / EGAT)',
+        url: 'https://www.egat.co.th/',
+        note: 'ข้อมูลสถานีชาร์จ EleX by EGAT และข้อมูลพลังงานไฟฟ้าในประเทศ',
+      },
+      {
+        name: 'สำนักงานนโยบายและแผนพลังงาน (สนพ. / EPPO)',
+        url: 'https://www.eppo.go.th/',
+        note: 'โครงสร้างราคาขายปลีกน้ำมันเชื้อเพลิงและข้อมูลนโยบายพลังงานไทย',
+      },
+      {
+        name: 'สำนักงาน คปภ. (OIC)',
+        url: 'https://www.oic.or.th/',
+        note: 'หลักเกณฑ์และเงื่อนไขกรมธรรม์ประกันภัยรถยนต์ไฟฟ้าและการคุ้มครองผู้เอาประกันภัย',
+      },
+      {
+        name: 'กรมการขนส่งทางบก (DLT)',
+        url: 'https://www.dlt.go.th/',
+        note: 'อัตราภาษีรถประจำปี (ป้ายภาษี) และการจดทะเบียนรถยนต์ไฟฟ้าในประเทศไทย',
+      },
+    ];
+
+    const body = `
+<div class="container">
+  <nav class="breadcrumbs" aria-label="เส้นทางนำทาง">
+    <ol>
+      <li><a href="${link('/')}">หน้าแรก</a></li>
+      <li aria-current="page">เกี่ยวกับเรา</li>
+    </ol>
+  </nav>
+</div>
+
+<section class="hero">
+  <div class="container">
+    <p class="eyebrow">เกี่ยวกับ ${esc(SITE_NAME)} · อัปเดตข้อมูล ${esc(META.updated)}</p>
+    <h1>เกี่ยวกับเรา วิธีคำนวณ <span>และแหล่งข้อมูลอ้างอิง</span></h1>
+    <p class="lead">${esc(SITE_NAME)} คือเว็บเครื่องมือคำนวณอิสระสำหรับคนไทยที่กำลังเทียบรถ EV กับรถน้ำมัน/ไฮบริด ค่าไฟชาร์จ และโซลาร์รูฟ — ไม่มีสปอนเซอร์จากค่ายรถหรือดีลเลอร์ และคำนวณทั้งหมดในเบราว์เซอร์ของคุณโดยไม่เก็บข้อมูลส่วนบุคคล</p>
+    <div class="hero-meta">
+      <span class="pill">${EVS.length} รถ EV</span>
+      <span class="pill">${ICES.length} รถน้ำมัน / ไฮบริด</span>
+      <span class="pill">${EVS.length * ICES.length} คู่เปรียบเทียบ</span>
+      <span class="pill">อัปเดต ${esc(META.updated)}</span>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container stack">
+    <div class="card">
+      <h2 class="card-title">EVSolarThai คืออะไร</h2>
+      <p class="muted">${esc(SITE_NAME)} สร้างขึ้นเพื่อให้คนซื้อรถในไทยเห็นต้นทุนรวมตลอดการถือครองจริง 5–10 ปี แทนที่จะดูแค่ราคาป้ายหรือค่าน้ำมันต่อกิโลเมตร เครื่องคำนวณทุกตัวและคู่มือทุกบทความใช้ชุดสมมติฐานเดียวกันจากฐานข้อมูลกลางของเว็บ ไม่ได้รับค่าจ้างรีวิวหรือสปอนเซอร์จากค่ายรถ ดีลเลอร์ หรือบริษัทไฟแนนซ์</p>
+      <p class="muted">ตัวเลขทุกช่องสามารถปรับให้ตรงกับใบเสนอราคาและบิลค่าไฟจริงของคุณได้ทันที โดยโค้ดคำนวณทำงานฝั่งเบราว์เซอร์ 100% ไม่มีการส่งข้อมูลส่วนตัวไปยังเซิร์ฟเวอร์</p>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">วิธีคำนวณและสมมติฐานหลัก (Methodology)</h2>
+      <p class="muted">ทุกหน้าในเว็บดึงตัวเลขจากเครื่องยนต์คำนวณชุดเดียวกัน (อัปเดตฐานข้อมูลล่าสุด <strong>${esc(META.updated)}</strong>):</p>
+      <ul class="assumption-list">
+        <li><strong>อัตราค่าไฟฟ้า:</strong> TOU Off-Peak ${THB(TARIFFS.offPeak, 2)}/หน่วย · TOU On-Peak ${THB(TARIFFS.onPeak, 2)}/หน่วย · มิเตอร์ปกติ ${THB(TARIFFS.normal, 2)}/หน่วย · ตู้ DC สาธารณะเฉลี่ย ${THB(TARIFFS.publicDc, 2)}/หน่วย (รวมค่า Ft และ VAT โดยประมาณ)</li>
+        <li><strong>ค่าสูญเสียพลังงานตอนชาร์จ:</strong> ชาร์จ AC ที่บ้านสูญเสียประมาณ ${acLossPct}% (ประสิทธิภาพ ${formatNumber(HOME_CHARGE_EFFICIENCY * 100, 0)}%) · ชาร์จ DC สาธารณะสูญเสียประมาณ ${dcLossPct}% (ประสิทธิภาพ ${formatNumber(DC_CHARGE_EFFICIENCY * 100, 0)}%)</li>
+        <li><strong>ราคาน้ำมันอ้างอิง:</strong> Gasohol 95 ${THB(FUEL_PRICES['Gasohol 95'], 2)} · Gasohol 91 ${THB(FUEL_PRICES['Gasohol 91'], 2)} · E20 ${THB(FUEL_PRICES.E20, 2)} · ดีเซล ${THB(FUEL_PRICES.Diesel, 2)} บาท/ลิตร</li>
+        <li><strong>ไฟแนนซ์และดอกเบี้ย (flat rate):</strong> เงินดาวน์ ${FINANCE.downPaymentPct}% ผ่อน ${FINANCE.loanYears} ปี ดอกเบี้ย EV ${formatNumber(FINANCE.evInterestRate, 2)}%/ปี · รถน้ำมัน/ไฮบริด ${formatNumber(FINANCE.iceInterestRate, 2)}%/ปี</li>
+        <li><strong>อัตราค่าเสื่อมราคา (มูลค่าขายต่อ):</strong> ปีที่ 5 EV เหลือ ${RESALE.evPctAt5Yr}% (เพดานต่ำสุด ${RESALE.evFloorPct}% ที่ปีที่ ${RESALE.evFloorYear}) · รถน้ำมัน/ไฮบริด เหลือ ${RESALE.icePctAt5Yr}% (เพดานต่ำสุด ${RESALE.iceFloorPct}% ที่ปีที่ ${RESALE.iceFloorYear})</li>
+        <li><strong>โซลาร์รูฟ:</strong> ผลผลิตเฉลี่ย ${formatNumber(SOLAR.yieldPerKwpPerDay, 1)} หน่วย/kWp/วัน ค่าเสื่อมแผง ${formatNumber(SOLAR.degradation * 100, 1)}%/ปี ค่าบำรุงรักษา ${THB(SOLAR.annualMaintenance)}/ปี และค่าไฟบ้านอ้างอิง ${THB(SOLAR.retailRate, 2)}/หน่วย</li>
+        <li><strong>รอบอัปเดตข้อมูล:</strong> ปรับปรุงราคารถ ค่าไฟ ราคาน้ำมัน และค่าเบี้ยประกันตามตลาดไทย (รอบล่าสุด ${esc(META.updated)} · ${EVS.length} รุ่น EV และ ${ICES.length} รุ่นน้ำมัน/ไฮบริด)</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">แหล่งข้อมูลอ้างอิงทางการ</h2>
+      <p class="muted">ข้อมูลโครงสร้างอัตราค่าไฟ ราคาน้ำมัน กฎเกณฑ์ภาษีรถ และหลักเกณฑ์ประกันภัยอ้างอิงจากหน่วยงานทางการในประเทศไทย:</p>
+      <ul class="assumption-list">
+        ${officialSources
+          .map(
+            (src) =>
+              `<li><a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.name)}</a> — ${esc(src.note)}</li>`,
+          )
+          .join('\n        ')}
+      </ul>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <h2 class="card-title">นโยบายลิงก์พันธมิตร (Affiliate Disclosure)</h2>
+        <p class="muted">บางหน้าของเว็บมีการ์ดหรือปุ่มที่มีป้ายกำกับชัดเจนว่า <strong>ลิงก์พันธมิตร</strong> (เช่น ลิงก์สินค้าจาก Shopee Affiliate สำหรับเครื่องชาร์จ Wallbox หรือแพ็กเกจโซลาร์รูฟ) หากคุณคลิกและสั่งซื้อผ่านลิงก์ดังกล่าว เราอาจได้รับค่าคอมมิชชันเล็กน้อยเพื่อช่วยดูแลค่าเซิร์ฟเวอร์และพัฒนาเครื่องมือให้ใช้งานฟรีต่อไป</p>
+        <p class="muted">ลิงก์พันธมิตรไม่บวกราคาเพิ่มกับผู้ซื้อ และไม่มีผลต่อสูตรคำนวณ การจัดอันดับรถ หรือคำแนะนำใด ๆ บนเว็บนี้</p>
+      </div>
+      <div class="card">
+        <h2 class="card-title">ข้อจำกัดความรับผิดชอบ (Disclaimer)</h2>
+        <p class="muted">ตัวเลขและผลคำนวณทั้งหมดใน ${esc(SITE_NAME)} เป็นการประมาณการเพื่อประกอบการตัดสินใจและเปรียบเทียบเชิงสัมพันธ์เท่านั้น ไม่ใช่ใบเสนอราคา คำแนะนำทางการเงิน หรือข้อผูกพันทางกฎหมาย</p>
+        <p class="muted">ราคารถ โปรโมชัน ดอกเบี้ยไฟแนนซ์ อัตราค่าไฟ Ft ราคาน้ำมัน และเงื่อนไขกรมธรรม์เปลี่ยนแปลงได้ตลอดเวลา กรุณาตรวจสอบเงื่อนไขจริงกับผู้จำหน่าย ธนาคาร การไฟฟ้า หรือบริษัทประกันภัยก่อนทำสัญญาทุกครั้ง</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">เริ่มใช้งานเครื่องคำนวณ</h2>
+      ${ui.linkList()}
+    </div>
+  </div>
+</section>`;
+
+    return ui.layout({
+      title: `เกี่ยวกับ ${SITE_NAME} วิธีคำนวณ และแหล่งข้อมูลอ้างอิง`,
+      description: `รู้จัก ${SITE_NAME} เว็บคำนวณต้นทุนรถ EV ค่าไฟ TOU และโซลาร์รูฟอิสระ พร้อมสมมติฐานการคำนวณ แหล่งข้อมูลอ้างอิงทางการ และนโยบายลิงก์พันธมิตร`,
+      path: '/about/',
+      page: 'about',
+      jsonld: jsonLd(
+        {
+          '@type': 'AboutPage',
+          name: `เกี่ยวกับ ${SITE_NAME} วิธีคำนวณ และแหล่งข้อมูลอ้างอิง`,
+          url: `${SITE_BASE}/about/`,
+          inLanguage: 'th',
+          description:
+            'เว็บเครื่องมือคำนวณต้นทุนรถ EV ค่าไฟชาร์จ และโซลาร์รูฟอิสระสำหรับคนไทย พร้อมสมมติฐานการคำนวณ แหล่งข้อมูลทางการ และนโยบายลิงก์พันธมิตร',
+          isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${SITE_BASE}/` },
+          about: { '@type': 'Organization', name: SITE_NAME, url: `${SITE_BASE}/` },
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'หน้าแรก', item: `${SITE_BASE}/` },
+            { '@type': 'ListItem', position: 2, name: 'เกี่ยวกับเรา', item: `${SITE_BASE}/about/` },
+          ],
+        },
+      ),
+      body,
+    });
+  }
+
+  return { home, charging, solar, dcCharge, usedEv, about, compareIndex, compareDetail };
 }

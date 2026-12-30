@@ -102,7 +102,7 @@ const GUIDE_IMAGES = Object.freeze({
   'dc-charging-networks-thailand': EDITORIAL_IMAGES.dcCharge,
   'solar-roof-ev-sizing': EDITORIAL_IMAGES.solarEv,
   'used-ev-buying-guide': EDITORIAL_IMAGES.usedEv,
-  'ev-insurance-guide': EDITORIAL_IMAGES.usedEv,
+  'ev-insurance-guide': EDITORIAL_IMAGES.evInsurance,
 });
 
 /** Lazy 16:9 cover for a guide card. */
@@ -306,6 +306,22 @@ export function createGuides(ctx, ui) {
     })),
   });
 
+  function referencesSection(references) {
+    if (!references || !references.length) return null;
+    const items = references.map(
+      (ref) =>
+        `<a href="${esc(ref.url)}" target="_blank" rel="noopener noreferrer">${esc(ref.label)}</a>${ref.note ? ` — ${esc(ref.note)}` : ''}`,
+    );
+    return {
+      id: 'references',
+      title: 'แหล่งข้อมูลอ้างอิง',
+      body: [
+        ul(items),
+        `<p class="panel-note"><a href="${link('/about/')}">อ่านวิธีคำนวณและแหล่งข้อมูลทั้งหมด</a></p>`,
+      ].join('\n          '),
+    };
+  }
+
   function guidePage({
     slug,
     h1,
@@ -316,6 +332,7 @@ export function createGuides(ctx, ui) {
     pills = [],
     tldr = null,
     sections,
+    references = [],
     faqs,
     ctaKeys = ['wallboxAffiliate', 'solarQuote', 'evInsurance', 'carLoan'],
     related = [],
@@ -324,7 +341,9 @@ export function createGuides(ctx, ui) {
   }) {
     const path = `/guides/${slug}/`;
     const image = GUIDE_IMAGES[slug] || null;
-    const toc = sections
+    const refBlock = referencesSection(references);
+    const allSections = refBlock ? [...sections, refBlock] : sections;
+    const toc = allSections
       .map((section) => `<li><a href="#${section.id}">${section.title}</a></li>`)
       .join('\n            ');
     const cardTitle = GUIDE_CATALOG.find((guide) => guide.slug === slug)?.title || h1;
@@ -363,7 +382,7 @@ export function createGuides(ctx, ui) {
                 label: tldr.label,
               })}\n        `
             : ''
-        }${sections.map(sectionBlock).join('\n        ')}
+        }${allSections.map(sectionBlock).join('\n        ')}
       </article>
       <aside class="guide-aside">
         <div class="card compact">
@@ -696,6 +715,23 @@ export function createGuides(ctx, ui) {
         ],
       },
       sections,
+      references: [
+        {
+          label: 'การไฟฟ้านครหลวง (MEA)',
+          url: 'https://www.mea.or.th/',
+          note: 'อัตราค่าไฟฟ้า TOU และบริการขอมิเตอร์ในเขตกรุงเทพฯ นนทบุรี สมุทรปราการ',
+        },
+        {
+          label: 'การไฟฟ้าส่วนภูมิภาค (PEA)',
+          url: 'https://www.pea.co.th/',
+          note: 'อัตราค่าไฟฟ้า TOU และขั้นตอนการเปลี่ยนมิเตอร์ในต่างจังหวัด',
+        },
+        {
+          label: 'สำนักงานคณะกรรมการกำกับกิจการพลังงาน (กกพ. / ERC)',
+          url: 'https://www.erc.or.th/',
+          note: 'ประกาศโครงสร้างอัตราค่าไฟฟ้าและค่า Ft รายงวด',
+        },
+      ],
       faqs,
       ctaKeys: ['wallboxAffiliate', 'evInsurance', 'solarQuote'],
       related: ['dc-charging-networks-thailand', 'solar-roof-ev-sizing', 'used-ev-buying-guide'],
@@ -901,6 +937,28 @@ export function createGuides(ctx, ui) {
         ],
       },
       sections,
+      references: [
+        {
+          label: 'การไฟฟ้าฝ่ายผลิตแห่งประเทศไทย (กฟผ. / EGAT)',
+          url: 'https://www.egat.co.th/',
+          note: 'ข้อมูลสถานีชาร์จ EleX by EGAT และโครงสร้างพื้นฐาน EV',
+        },
+        {
+          label: 'การไฟฟ้านครหลวง — MEA EV',
+          url: 'https://www.mea.or.th/',
+          note: 'ข้อมูลสถานีชาร์จสาธารณะและอัตราค่าไฟในเขตเมือง',
+        },
+        {
+          label: 'การไฟฟ้าส่วนภูมิภาค (PEA)',
+          url: 'https://www.pea.co.th/',
+          note: 'ข้อมูลสถานีชาร์จ PEA VOLTA และอัตราค่าบริการตามช่วงเวลา',
+        },
+        {
+          label: 'สำนักงานนโยบายและแผนพลังงาน (สนพ. / EPPO)',
+          url: 'https://www.eppo.go.th/',
+          note: 'ราคาขายปลีกน้ำมันอ้างอิงสำหรับเทียบต้นทุนต่อ 100 กม.',
+        },
+      ],
       faqs,
       ctaKeys: ['evInsurance', 'carLoan'],
       related: ['tou-meter-guide', 'used-ev-buying-guide', 'solar-roof-ev-sizing'],
@@ -1076,6 +1134,28 @@ export function createGuides(ctx, ui) {
         ],
       },
       sections,
+      references: [
+        {
+          label: 'การไฟฟ้าส่วนภูมิภาค (PEA)',
+          url: 'https://www.pea.co.th/',
+          note: 'ขั้นตอนการขออนุญาตเชื่อมต่อระบบผลิตไฟฟ้าโซลาร์รูฟ (ขนานไฟ)',
+        },
+        {
+          label: 'การไฟฟ้านครหลวง (MEA)',
+          url: 'https://www.mea.or.th/',
+          note: 'เกณฑ์การติดตั้งและเชื่อมต่อระบบผลิตไฟฟ้าจากแสงอาทิตย์บนหลังคา',
+        },
+        {
+          label: 'สำนักงานคณะกรรมการกำกับกิจการพลังงาน (กกพ. / ERC)',
+          url: 'https://www.erc.or.th/',
+          note: 'หลักเกณฑ์โครงการโซลาร์ภาคประชาชนและอัตรารับซื้อไฟฟ้าส่วนเกิน',
+        },
+        {
+          label: 'สำนักงานนโยบายและแผนพลังงาน (สนพ. / EPPO)',
+          url: 'https://www.eppo.go.th/',
+          note: 'ข้อมูลพลังงานทดแทนและนโยบายส่งเสริมโซลาร์รูฟท็อป',
+        },
+      ],
       faqs,
       ctaKeys: ['solarQuote', 'wallboxAffiliate', 'carLoan'],
       related: ['tou-meter-guide', 'used-ev-buying-guide', 'dc-charging-networks-thailand'],
@@ -1262,6 +1342,18 @@ export function createGuides(ctx, ui) {
         ],
       },
       sections,
+      references: [
+        {
+          label: 'กรมการขนส่งทางบก (DLT)',
+          url: 'https://www.dlt.go.th/',
+          note: 'ขั้นตอนการโอนกรรมสิทธิ์รถยนต์ ตรวจสอบเล่มทะเบียน และอัตราภาษีรถประจำปี',
+        },
+        {
+          label: 'สำนักงาน คปภ. (OIC)',
+          url: 'https://www.oic.or.th/',
+          note: 'ข้อมูลเงื่อนไขกรมธรรม์ประกันภัยรถยนต์ไฟฟ้าและการโอนสิทธิความคุ้มครอง',
+        },
+      ],
       faqs,
       ctaKeys: ['evInsurance', 'carLoan'],
       related: ['dc-charging-networks-thailand', 'tou-meter-guide', 'solar-roof-ev-sizing'],
@@ -1617,6 +1709,18 @@ export function createGuides(ctx, ui) {
         ],
       },
       sections,
+      references: [
+        {
+          label: 'สำนักงาน คปภ. (OIC)',
+          url: 'https://www.oic.or.th/',
+          note: 'หลักเกณฑ์กรมธรรม์ประกันภัยรถยนต์ไฟฟ้า ความคุ้มครองแบตเตอรี่ และสิทธิผู้เอาประกันภัย',
+        },
+        {
+          label: 'กรมการขนส่งทางบก (DLT)',
+          url: 'https://www.dlt.go.th/',
+          note: 'ข้อกำหนดการจดทะเบียน พ.ร.บ. และภาษีประจำปีสำหรับรถยนต์ไฟฟ้า',
+        },
+      ],
       faqs,
       ctaKeys: ['evInsurance', 'carLoan', 'wallboxAffiliate'],
       related: ['used-ev-buying-guide', 'tou-meter-guide', 'dc-charging-networks-thailand'],

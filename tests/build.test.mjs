@@ -29,7 +29,7 @@ const HOME_GUIDE_SLUGS = [
   'dc-charging-networks-thailand',
 ];
 /** 7 hubs (home, dc-charge, charging, used-ev, solar, compare, guides) + 5 guides + every pair. */
-const EXPECTED_PAGES = 7 + GUIDE_SLUGS.length + EXPECTED_PAIRS;
+const EXPECTED_PAGES = 8 + GUIDE_SLUGS.length + EXPECTED_PAIRS;
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/u;
 
 /** @type {Map<string,string>} relative posix path -> html */
@@ -44,7 +44,7 @@ const EXPECTED_INDEXABLE_PAIRS = vehicleData.evs.reduce(
   (sum, ev) => sum + vehicleData.ices.filter((ice) => isIndexablePair(ev, ice)).length,
   0,
 );
-const EXPECTED_SITEMAP_URLS = 7 + GUIDE_SLUGS.length + EXPECTED_INDEXABLE_PAIRS;
+const EXPECTED_SITEMAP_URLS = 8 + GUIDE_SLUGS.length + EXPECTED_INDEXABLE_PAIRS;
 const monetization = JSON.parse(await readFile(join(ROOT, 'data', 'monetization.json'), 'utf8'));
 const allCtaUrlsEmpty = Object.values(monetization.ctaLinks || {}).every(
   (link) => !String(link?.url || '').trim(),
@@ -97,14 +97,15 @@ test('build exits 0 and reports every page', () => {
   assert.match(buildStdout, new RegExp(`base path: ${BASE}`), 'build must report the deployment base path');
 });
 
-test('dist contains all pages: 7 hubs + 5 guides + 300 comparisons', () => {
+test('dist contains all pages: 8 hubs + 5 guides + 300 comparisons', () => {
   assert.equal(pages.size, EXPECTED_PAGES);
-  assert.equal(EXPECTED_PAGES, 312);
+  assert.equal(EXPECTED_PAGES, 313);
   assert.ok(pages.has('index.html'));
   assert.ok(pages.has('dc-charge/index.html'));
   assert.ok(pages.has('ev-charging-tou/index.html'));
   assert.ok(pages.has('used-ev/index.html'));
   assert.ok(pages.has('solar-roi/index.html'));
+  assert.ok(pages.has('about/index.html'));
   assert.ok(pages.has('compare/index.html'));
   assert.ok(pages.has('guides/index.html'));
   assert.equal(comparePages().length, EXPECTED_PAIRS);
@@ -143,6 +144,7 @@ test('sitemap.xml is valid and lists only hubs, guides, and indexable pairs', ()
     '/ev-charging-tou/',
     '/used-ev/',
     '/solar-roi/',
+    '/about/',
     '/compare/',
     '/guides/',
   ]) {
@@ -2080,4 +2082,74 @@ test('P0 monetization: every active affiliate CTA block displays ลิงก์
   const home = pages.get('index.html');
   assert.ok(home.includes('เช็กราคา Wallbox 7kW (ZHIDA)'), 'home should show updated ZHIDA Wallbox CTA');
   assert.ok(home.includes('ดูแพ็กเกจโซลาร์รูฟ 5kW (EVE Lighting)'), 'home should show updated EVE Lighting Solar CTA');
+});
+
+/* ------------------------------------------------------------------ */
+/* P1 E-E-A-T & Transparency regression tests                         */
+/* ------------------------------------------------------------------ */
+
+test('P1 /about/ page exists, is in sitemap, carries AboutPage JSON-LD, affiliate disclosure and official links', () => {
+  const html = pages.get('about/index.html');
+  assert.ok(html, 'dist/about/index.html must exist');
+  assert.equal(EXPECTED_SITEMAP_URLS, 199);
+
+  const locs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
+  assert.ok(locs.has(`${SITE}/about/`), 'sitemap.xml must include /about/');
+  assert.ok(html.includes(`<link rel="canonical" href="${SITE}/about/">`), '/about/ canonical must match');
+  assert.ok(html.includes(`<meta property="og:url" content="${SITE}/about/">`), '/about/ og:url must match');
+
+  const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(
+    (m) => JSON.parse(m[1]),
+  );
+  const aboutLd = blocks.find((b) => b['@type'] === 'AboutPage');
+  assert.ok(aboutLd, '/about/ must include AboutPage JSON-LD');
+  assert.equal(aboutLd.url, `${SITE}/about/`);
+  const crumbLd = blocks.find((b) => b['@type'] === 'BreadcrumbList');
+  assert.ok(crumbLd, '/about/ must include BreadcrumbList JSON-LD');
+
+  assert.ok(html.includes('ลิงก์พันธมิตร'), '/about/ must include affiliate disclosure');
+  assert.ok(html.includes('ข้อจำกัดความรับผิดชอบ'), '/about/ must include disclaimer');
+  for (const url of [
+    'https://www.mea.or.th/',
+    'https://www.pea.co.th/',
+    'https://www.egat.co.th/',
+    'https://www.eppo.go.th/',
+    'https://www.oic.or.th/',
+    'https://www.dlt.go.th/',
+  ]) {
+    assert.ok(html.includes(`href="${url}"`), `/about/ missing official link ${url}`);
+  }
+});
+
+test('P1 footer on index.html links to /about/', () => {
+  const home = pages.get('index.html');
+  const footer = home.slice(home.indexOf('<footer'));
+  assert.ok(footer.includes(`href="${withBase('/about/')}"`), 'footer must link to /about/');
+  assert.ok(footer.includes('เกี่ยวกับเรา · วิธีคำนวณ'), 'footer must show Thai about link label');
+});
+
+test('P1 every guide includes a แหล่งข้อมูลอ้างอิง section with official links and a link to /about/', () => {
+  for (const slug of GUIDE_SLUGS) {
+    const html = pages.get(`guides/${slug}/index.html`);
+    const refStart = html.indexOf('id="references"');
+    assert.ok(refStart > -1, `${slug} missing references section`);
+    const refEnd = html.indexOf('</section>', refStart);
+    const refSection = html.slice(refStart, refEnd);
+    assert.ok(refSection.includes('แหล่งข้อมูลอ้างอิง'), `${slug} missing แหล่งข้อมูลอ้างอิง heading`);
+    assert.ok(
+      refSection.includes(`href="${withBase('/about/')}"`),
+      `${slug} references block must link to /about/`,
+    );
+    const officialLinks = [
+      ...refSection.matchAll(/href="https:\/\/[^"]+\.(?:or|go|co)\.th\/?"/g),
+    ];
+    assert.ok(
+      officialLinks.length >= 2,
+      `${slug} must include at least 2 official .or.th/.go.th/.co.th links, found ${officialLinks.length}`,
+    );
+    assert.ok(
+      refSection.includes('rel="noopener noreferrer"'),
+      `${slug} external links must use rel="noopener noreferrer"`,
+    );
+  }
 });

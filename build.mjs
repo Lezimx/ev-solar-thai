@@ -182,6 +182,7 @@ async function main() {
   await writePage('ev-charging-tou/index.html', pages.charging());
   await writePage('used-ev/index.html', pages.usedEv());
   await writePage('solar-roi/index.html', pages.solar());
+  await writePage('about/index.html', pages.about());
   await writePage('compare/index.html', pages.compareIndex());
 
   let indexablePairs = 0;
@@ -215,9 +216,9 @@ async function main() {
   const htmlCount = await countHtml(DIST);
   const elapsed = Date.now() - BUILD_START;
 
-  // 7 hubs: home, dc-charge, charging, used-ev, solar, compare directory, guides hub.
-  const expectedPages = 7 + GUIDE_SLUGS.length + EVS.length * ICES.length;
-  const expectedSitemapUrls = 7 + GUIDE_SLUGS.length + indexablePairs;
+  // 8 hubs: home, dc-charge, charging, used-ev, solar, about, compare directory, guides hub.
+  const expectedPages = 8 + GUIDE_SLUGS.length + EVS.length * ICES.length;
+  const expectedSitemapUrls = 8 + GUIDE_SLUGS.length + indexablePairs;
   if (htmlCount !== expectedPages) throw new Error(`Expected ${expectedPages} HTML pages, found ${htmlCount}`);
   if (urls.length !== expectedSitemapUrls) {
     throw new Error(`Expected ${expectedSitemapUrls} sitemap URLs, found ${urls.length}`);
