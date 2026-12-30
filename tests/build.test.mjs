@@ -32,7 +32,7 @@ const HOME_GUIDE_SLUGS = [
   'dc-charging-networks-thailand',
 ];
 /** 7 hubs (home, dc-charge, charging, used-ev, solar, compare, guides) + 5 guides + every pair. */
-const EXPECTED_PAGES = 8 + GUIDE_SLUGS.length + EXPECTED_PAIRS;
+const EXPECTED_PAGES = 9 + GUIDE_SLUGS.length + EXPECTED_PAIRS;
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/u;
 
 /** @type {Map<string,string>} relative posix path -> html */
@@ -47,7 +47,7 @@ const EXPECTED_INDEXABLE_PAIRS = vehicleData.evs.reduce(
   (sum, ev) => sum + vehicleData.ices.filter((ice) => isIndexablePair(ev, ice)).length,
   0,
 );
-const EXPECTED_SITEMAP_URLS = 8 + GUIDE_SLUGS.length + EXPECTED_INDEXABLE_PAIRS;
+const EXPECTED_SITEMAP_URLS = 9 + GUIDE_SLUGS.length + EXPECTED_INDEXABLE_PAIRS;
 // monetization loaded above
 const allCtaUrlsEmpty = Object.values(monetization.ctaLinks || {}).every(
   (link) => !String(link?.url || '').trim(),
@@ -105,15 +105,16 @@ test('build exits 0 and reports every page', () => {
   );
 });
 
-test('dist contains all pages: 8 hubs + 5 guides + 300 comparisons', () => {
+test('dist contains all pages: 9 hubs + 5 guides + 300 comparisons', () => {
   assert.equal(pages.size, EXPECTED_PAGES);
-  assert.equal(EXPECTED_PAGES, 313);
+  assert.equal(EXPECTED_PAGES, 314);
   assert.ok(pages.has('index.html'));
   assert.ok(pages.has('dc-charge/index.html'));
   assert.ok(pages.has('ev-charging-tou/index.html'));
   assert.ok(pages.has('used-ev/index.html'));
   assert.ok(pages.has('solar-roi/index.html'));
   assert.ok(pages.has('about/index.html'));
+  assert.ok(pages.has('privacy/index.html'));
   assert.ok(pages.has('compare/index.html'));
   assert.ok(pages.has('guides/index.html'));
   assert.equal(comparePages().length, EXPECTED_PAIRS);
@@ -153,6 +154,7 @@ test('sitemap.xml is valid and lists only hubs, guides, and indexable pairs', ()
     '/used-ev/',
     '/solar-roi/',
     '/about/',
+    '/privacy/',
     '/compare/',
     '/guides/',
   ]) {
@@ -2100,7 +2102,7 @@ test('P0 monetization: every active affiliate CTA block displays ลิงก์
 test('P1 /about/ page exists, is in sitemap, carries AboutPage JSON-LD, affiliate disclosure and official links', () => {
   const html = pages.get('about/index.html');
   assert.ok(html, 'dist/about/index.html must exist');
-  assert.equal(EXPECTED_SITEMAP_URLS, 199);
+  assert.equal(EXPECTED_SITEMAP_URLS, 200);
 
   const locs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
   assert.ok(locs.has(`${SITE}/about/`), 'sitemap.xml must include /about/');
@@ -2197,4 +2199,60 @@ test('custom domain build emits dist/CNAME and uses https://evsolarthai.com ever
       `${path} canonical has a double-slash path bug: ${canonical}`,
     );
   }
+});
+
+/* ------------------------------------------------------------------ */
+/* AdSense readiness: /privacy/ page + automatic ads.txt              */
+/* ------------------------------------------------------------------ */
+
+test('AdSense readiness: /privacy/ page exists, is in sitemap, has canonical, JSON-LD, GA4, AdSense and Affiliate disclosures', () => {
+  const html = pages.get('privacy/index.html');
+  assert.ok(html, 'dist/privacy/index.html must exist');
+
+  const locs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
+  assert.ok(locs.has(`${SITE}/privacy/`), 'sitemap.xml must include /privacy/');
+  assert.ok(
+    html.includes('<link rel="canonical" href="https://evsolarthai.com/privacy/">'),
+    '/privacy/ canonical must be https://evsolarthai.com/privacy/',
+  );
+  assert.ok(
+    html.includes('<meta property="og:url" content="https://evsolarthai.com/privacy/">'),
+    '/privacy/ og:url must match canonical',
+  );
+  assert.ok(html.includes('<meta property="og:title"'), '/privacy/ must include og:title');
+  assert.ok(html.includes('<meta name="twitter:card"'), '/privacy/ must include twitter:card');
+
+  const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(
+    (m) => JSON.parse(m[1]),
+  );
+  const webPageLd = blocks.find((b) => b['@type'] === 'WebPage');
+  assert.ok(webPageLd, '/privacy/ must include WebPage JSON-LD');
+  assert.equal(webPageLd.url, `${SITE}/privacy/`);
+  const crumbLd = blocks.find((b) => b['@type'] === 'BreadcrumbList');
+  assert.ok(crumbLd, '/privacy/ must include BreadcrumbList JSON-LD');
+
+  assert.ok(html.includes('Google Analytics 4'), '/privacy/ must disclose Google Analytics 4 (GA4)');
+  assert.ok(html.includes('Google AdSense'), '/privacy/ must disclose Google AdSense');
+  assert.ok(
+    html.includes('https://adssettings.google.com/'),
+    '/privacy/ must link to https://adssettings.google.com/',
+  );
+  assert.ok(html.includes('ลิงก์พันธมิตร'), '/privacy/ must include Affiliate disclosure');
+  assert.ok(html.includes(`href="${withBase('/about/')}"`), '/privacy/ must link back to /about/');
+});
+
+test('AdSense readiness: footer on index.html links to /privacy/', () => {
+  const home = pages.get('index.html');
+  const footer = home.slice(home.indexOf('<footer'));
+  assert.ok(footer.includes(`href="${withBase('/privacy/')}"`), 'footer must link to /privacy/');
+  assert.ok(footer.includes('นโยบายความเป็นส่วนตัว'), 'footer must show Thai privacy link label');
+});
+
+test('AdSense readiness: dist/ads.txt is omitted when adsenseClient is empty', () => {
+  const hasClient = Boolean(String(monetization.adsenseClient || '').trim());
+  assert.equal(
+    existsSync(join(DIST, 'ads.txt')),
+    hasClient,
+    hasClient ? 'dist/ads.txt must exist when adsenseClient is set' : 'dist/ads.txt must not be emitted when adsenseClient is empty',
+  );
 });

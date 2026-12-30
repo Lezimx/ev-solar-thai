@@ -114,6 +114,14 @@ function robots() {
   return `# ${SITE_NAME}\nUser-agent: *\nAllow: /\n\nSitemap: ${SITE_BASE}/sitemap.xml\n`;
 }
 
+function adsTxtContent(adsenseClient) {
+  const raw = String(adsenseClient || '').trim();
+  if (!raw) return '';
+  const pubId = raw.replace(/^ca-/i, '');
+  if (!pubId) return '';
+  return `google.com, ${pubId}, DIRECT, f08c47fec0942fa0\n`;
+}
+
 /** A base path joined twice (`/ev-solar-thai/ev-solar-thai/`) breaks every link — fail loudly. */
 function assertCleanUrls() {
   const protocol = (SITE.match(/^https?:\/\//) || [''])[0].length;
@@ -183,6 +191,7 @@ async function main() {
   await writePage('used-ev/index.html', pages.usedEv());
   await writePage('solar-roi/index.html', pages.solar());
   await writePage('about/index.html', pages.about());
+  await writePage('privacy/index.html', pages.privacy());
   await writePage('compare/index.html', pages.compareIndex());
 
   let indexablePairs = 0;
@@ -212,6 +221,10 @@ async function main() {
   await copyAssets();
   await writeFile(join(DIST, 'sitemap.xml'), sitemap(), 'utf8');
   await writeFile(join(DIST, 'robots.txt'), robots(), 'utf8');
+  const adsTxt = adsTxtContent(ctx.ADSENSE);
+  if (adsTxt) {
+    await writeFile(join(DIST, 'ads.txt'), adsTxt, 'utf8');
+  }
   const hostname = new URL(SITE).hostname;
   if (hostname && !hostname.endsWith('.github.io')) {
     await writeFile(join(DIST, 'CNAME'), `${hostname}\n`, 'utf8');
@@ -220,9 +233,9 @@ async function main() {
   const htmlCount = await countHtml(DIST);
   const elapsed = Date.now() - BUILD_START;
 
-  // 8 hubs: home, dc-charge, charging, used-ev, solar, about, compare directory, guides hub.
-  const expectedPages = 8 + GUIDE_SLUGS.length + EVS.length * ICES.length;
-  const expectedSitemapUrls = 8 + GUIDE_SLUGS.length + indexablePairs;
+  // 9 hubs: home, dc-charge, charging, used-ev, solar, about, privacy, compare directory, guides hub.
+  const expectedPages = 9 + GUIDE_SLUGS.length + EVS.length * ICES.length;
+  const expectedSitemapUrls = 9 + GUIDE_SLUGS.length + indexablePairs;
   if (htmlCount !== expectedPages) throw new Error(`Expected ${expectedPages} HTML pages, found ${htmlCount}`);
   if (urls.length !== expectedSitemapUrls) {
     throw new Error(`Expected ${expectedSitemapUrls} sitemap URLs, found ${urls.length}`);

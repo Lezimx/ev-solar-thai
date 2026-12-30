@@ -1534,5 +1534,107 @@ export function createPages(ctx, ui) {
     });
   }
 
-  return { home, charging, solar, dcCharge, usedEv, about, compareIndex, compareDetail };
+  function privacy() {
+    const body = `
+<div class="container">
+  <nav class="breadcrumbs" aria-label="เส้นทางนำทาง">
+    <ol>
+      <li><a href="${link('/')}">หน้าแรก</a></li>
+      <li aria-current="page">นโยบายความเป็นส่วนตัว</li>
+    </ol>
+  </nav>
+</div>
+
+<section class="hero">
+  <div class="container">
+    <p class="eyebrow">นโยบายความเป็นส่วนตัว · อัปเดตล่าสุด ${esc(META.updated)}</p>
+    <h1>นโยบายความเป็นส่วนตัว <span>(Privacy Policy)</span></h1>
+    <p class="lead">${esc(SITE_NAME)} ให้ความสำคัญกับความเป็นส่วนตัวของผู้ใช้งานตามแนวทาง พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล (PDPA) หน้านี้สรุปชัดเจนว่าเว็บเก็บหรือไม่เก็บข้อมูลอะไร ใช้คุกกี้จากบริการใด และคุณสามารถจัดการการตั้งค่าได้อย่างไร</p>
+    <div class="hero-meta">
+      <span class="pill">คำนวณในเบราว์เซอร์ 100%</span>
+      <span class="pill">ไม่ต้องสมัครสมาชิก</span>
+      <span class="pill">อัปเดต ${esc(META.updated)}</span>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container stack">
+    <div class="card">
+      <h2 class="card-title">1. ข้อมูลที่เว็บเก็บและไม่เก็บ</h2>
+      <p class="muted">เครื่องคำนวณทั้งหมดบน ${esc(SITE_NAME)} ทำงานฝั่งเบราว์เซอร์ของผู้ใช้งาน (client-side) โดยตรง ตัวเลขที่คุณกรอก เช่น ราคารถ ระยะทางต่อปี ค่าไฟ หรือเงื่อนไขไฟแนนซ์ จะถูกประมวลผลบนอุปกรณ์ของคุณเท่านั้น</p>
+      <ul class="assumption-list">
+        <li><strong>ข้อมูลที่เราไม่เก็บ:</strong> เราไม่เก็บชื่อ-นามสกุล เบอร์โทรศัพท์ อีเมล ทะเบียนรถ เลขบัตร หรือข้อมูลส่วนบุคคลใด ๆ ที่คุณกรอกในเครื่องคำนวณไว้บนเซิร์ฟเวอร์ และไม่มีระบบสมัครสมาชิกหรือล็อกอิน</li>
+        <li><strong>การแชร์ลิงก์ผลคำนวณ:</strong> เมื่อคุณกดคัดลอกลิงก์ผลคำนวณ ค่าพารามิเตอร์จะถูกแนบไว้ใน URL ของเบราว์เซอร์เพื่อให้คุณส่งต่อหรือเปิดดูซ้ำได้เอง โดยไม่ได้บันทึกลงฐานข้อมูลของเว็บ</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">2. คุกกี้และการวิเคราะห์ผู้เข้าชม (Google Analytics 4)</h2>
+      <p class="muted">เว็บไซต์นี้ใช้บริการ <strong>Google Analytics 4 (GA4)</strong> เพื่อรวบรวมสถิติการเข้าชมแบบไม่ระบุตัวตน เช่น หน้าที่ได้รับความนิยม ประเภทอุปกรณ์ และภาพรวมการใช้งาน เพื่อนำมาปรับปรุงเนื้อหาและเครื่องคำนวณให้ตรงความต้องการของผู้ใช้มากขึ้น</p>
+      <ul class="assumption-list">
+        <li>GA4 อาจวางคุกกี้หรือใช้ตัวระบุแบบไม่ระบุตัวตนบนเบราว์เซอร์ของคุณตามนโยบายความเป็นส่วนตัวของ Google</li>
+        <li><strong>วิธีปิดหรือปฏิเสธคุกกี้:</strong> คุณสามารถปิดการรับคุกกี้ได้จากการตั้งค่าในเบราว์เซอร์ของคุณ (Chrome, Safari, Edge, Firefox) หรือติดตั้งส่วนเสริม <a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener noreferrer">Google Analytics Opt-out Browser Add-on</a> เพื่อหยุดการส่งข้อมูลไปยัง Google Analytics</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">3. โฆษณา (Google AdSense)</h2>
+      <p class="muted">เพื่อสนับสนุนค่าใช้จ่ายในการดูแลเว็บไซต์และให้บริการเครื่องคำนวณฟรี เว็บไซต์นี้อาจแสดงโฆษณาผ่าน <strong>Google AdSense</strong> และเครือข่ายพันธมิตรโฆษณาของ Google</p>
+      <ul class="assumption-list">
+        <li>Google และผู้ให้บริการโฆษณาบุคคลที่สามอาจใช้คุกกี้ (รวมถึงคุกกี้ DoubleClick) เพื่อแสดงโฆษณาที่สอดคล้องกับความสนใจของผู้เข้าชม (personalized ads) จากประวัติการเข้าชมเว็บไซต์นี้หรือเว็บไซต์อื่น</li>
+        <li><strong>การจัดการการตั้งค่าโฆษณา:</strong> คุณสามารถตรวจสอบหรือปิดโฆษณาตามความสนใจได้ตลอดเวลาที่ <a href="https://adssettings.google.com/" target="_blank" rel="noopener noreferrer">Google Ads Settings (adssettings.google.com)</a></li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">4. ลิงก์พันธมิตร (Affiliate Links)</h2>
+      <p class="muted">บางหน้าของเว็บอาจมีลิงก์แนะนำสินค้าและบริการที่ติดป้ายกำกับชัดเจนว่า <strong>ลิงก์พันธมิตร</strong> (เช่น ลิงก์สินค้าจาก Shopee Affiliate สำหรับเครื่องชาร์จ Wallbox หรือแพ็กเกจโซลาร์รูฟ)</p>
+      <ul class="assumption-list">
+        <li>เมื่อคุณคลิกลิงก์พันธมิตร แพลตฟอร์มปลายทางอาจเก็บคุกกี้ตามนโยบายความเป็นส่วนตัวของแพลตฟอร์มนั้น ๆ เพื่อบันทึกการอ้างอิงและคำนวณค่าคอมมิชชันให้เว็บไซต์</li>
+        <li>การสั่งซื้อผ่านลิงก์พันธมิตรไม่มีการบวกราคาเพิ่มกับผู้ซื้อ และไม่มีผลต่อสูตรคำนวณหรือคำแนะนำบนเว็บไซต์</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">5. การติดต่อและการอัปเดตนโยบาย</h2>
+      <p class="muted">นโยบายความเป็นส่วนตัวนี้อาจมีการปรับปรุงให้สอดคล้องกับการเปลี่ยนแปลงของบริการหรือกฎหมายที่เกี่ยวข้อง โดยจะแสดงวันที่อัปเดตล่าสุดไว้ที่ด้านบนของหน้านี้ (อัปเดตล่าสุด: <strong>${esc(META.updated)}</strong>)</p>
+      <p class="muted">ดูรายละเอียดเกี่ยวกับทีมจัดทำ วิธีคำนวณ และแหล่งข้อมูลอ้างอิงเพิ่มเติมได้ที่หน้า <a href="${link('/about/')}">เกี่ยวกับเรา · วิธีคำนวณ</a></p>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">กลับไปใช้งานเครื่องคำนวณ</h2>
+      ${ui.linkList()}
+    </div>
+  </div>
+</section>`;
+
+    return ui.layout({
+      title: `นโยบายความเป็นส่วนตัว (Privacy Policy) | ${SITE_NAME}`,
+      description: `นโยบายความเป็นส่วนตัวของ ${SITE_NAME}: การทำงานฝั่งเบราว์เซอร์ การใช้คุกกี้ Google Analytics 4 (GA4), Google AdSense และลิงก์พันธมิตรตามแนวทาง PDPA`,
+      path: '/privacy/',
+      page: 'privacy',
+      jsonld: jsonLd(
+        {
+          '@type': 'WebPage',
+          name: `นโยบายความเป็นส่วนตัว (Privacy Policy) | ${SITE_NAME}`,
+          url: `${SITE_BASE}/privacy/`,
+          inLanguage: 'th',
+          description:
+            'นโยบายความเป็นส่วนตัวของ EVSolarThai ครอบคลุมการทำงานฝั่งเบราว์เซอร์ การใช้คุกกี้ Google Analytics 4 (GA4), Google AdSense และลิงก์พันธมิตรตามแนวทาง PDPA',
+          isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${SITE_BASE}/` },
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'หน้าแรก', item: `${SITE_BASE}/` },
+            { '@type': 'ListItem', position: 2, name: 'นโยบายความเป็นส่วนตัว', item: `${SITE_BASE}/privacy/` },
+          ],
+        },
+      ),
+      body,
+    });
+  }
+
+  return { home, charging, solar, dcCharge, usedEv, about, privacy, compareIndex, compareDetail };
 }

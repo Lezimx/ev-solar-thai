@@ -325,7 +325,7 @@ ${body}
           <span class="brand-name">${brandWordmark(SITE_NAME)}<small>ข้อมูลเพื่อการตัดสินใจ ไม่ใช่ใบเสนอราคา</small></span>
         </a>
         <p class="small muted">เครื่องมือคำนวณต้นทุนรถ EV ค่าไฟชาร์จ และโซลาร์รูฟสำหรับคนไทย — คำนวณในเบราว์เซอร์ของคุณ ไม่มีการเก็บข้อมูล</p>
-        <p class="small"><a href="${link('/about/')}">เกี่ยวกับเรา · วิธีคำนวณ</a></p>
+        <p class="small"><a href="${link('/about/')}">เกี่ยวกับเรา · วิธีคำนวณ</a> · <a href="${link('/privacy/')}">นโยบายความเป็นส่วนตัว</a></p>
       </div>
       <div>
         <h4>เครื่องมือ</h4>
