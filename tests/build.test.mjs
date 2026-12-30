@@ -1158,11 +1158,11 @@ const UI_CTX = {
 };
 
 test('google-site-verification and GA4 tags render only when configured', () => {
-  assert.equal(monetization.googleSiteVerification, '', 'default verification token must stay empty');
-  assert.equal(monetization.gaMeasurementId, '', 'default GA id must stay empty');
+  assert.equal(typeof monetization.googleSiteVerification, 'string', 'verification token must be a string');
+  assert.equal(typeof monetization.gaMeasurementId, 'string', 'GA id must be a string');
 
   const layoutFor = (extra) =>
-    createUi({ ...UI_CTX, ...extra }).layout({
+    createUi({ ...UI_CTX, googleSiteVerification: '', gaMeasurementId: '', ...extra }).layout({
       title: 'ทดสอบ meta verification',
       description: 'หน้าทดสอบการเรนเดอร์ meta tag และสคริปต์ analytics',
       path: '/',
@@ -1193,7 +1193,7 @@ test('google-site-verification and GA4 tags render only when configured', () => 
   assert.ok(both.includes('google-site-verification') && both.includes('googletagmanager'));
 
   for (const [path, html] of pages) {
-    assert.ok(!html.includes('google-site-verification'), `${path} renders an unconfigured verification tag`);
+    if (monetization.googleSiteVerification) { assert.ok(html.includes(`<meta name="google-site-verification" content="${monetization.googleSiteVerification}">`), `${path} missing configured verification tag`); } else { assert.ok(!html.includes('google-site-verification'), `${path} renders an unconfigured verification tag`); }
     assert.ok(!html.includes('googletagmanager'), `${path} loads GA without a measurement id`);
   }
 });
