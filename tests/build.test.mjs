@@ -1194,7 +1194,11 @@ test('google-site-verification and GA4 tags render only when configured', () => 
 
   for (const [path, html] of pages) {
     if (monetization.googleSiteVerification) { assert.ok(html.includes(`<meta name="google-site-verification" content="${monetization.googleSiteVerification}">`), `${path} missing configured verification tag`); } else { assert.ok(!html.includes('google-site-verification'), `${path} renders an unconfigured verification tag`); }
-    assert.ok(!html.includes('googletagmanager'), `${path} loads GA without a measurement id`);
+    if (monetization.gaMeasurementId) {
+      assert.ok(html.includes(`https://www.googletagmanager.com/gtag/js?id=${monetization.gaMeasurementId}`), `${path} missing configured GA4 loader`);
+    } else {
+      assert.ok(!html.includes('googletagmanager'), `${path} loads GA without a measurement id`);
+    }
   }
 });
 
