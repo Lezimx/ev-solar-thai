@@ -2564,13 +2564,14 @@ test('P0 SEO: zero comparison pages have awkward FAQ break-even phrasing or trun
   }
 });
 
-test('P0 monetization: every active affiliate CTA block displays ลิงก์พันธมิตร disclosure', () => {
+test('P0 monetization: every active affiliate CTA block displays ลิงก์แนะนำ (Affiliate) disclosure', () => {
   let pagesWithCta = 0;
   for (const [path, html] of pages) {
     if (!html.includes('class="cta-card"')) continue;
     pagesWithCta += 1;
     assert.ok(html.includes('class="cta-block"'), `${path} CTA cards must sit inside .cta-block`);
-    assert.ok(html.includes('ลิงก์พันธมิตร'), `${path} active CTA block must disclose ลิงก์พันธมิตร`);
+    assert.ok(html.includes('ลิงก์แนะนำ (Affiliate)'), `${path} active CTA block must disclose ลิงก์แนะนำ (Affiliate)`);
+    assert.ok(html.includes('ไม่ใช่นายหน้าประกันภัย'), `${path} active CTA block must clarify non-broker status`);
   }
   assert.ok(pagesWithCta > 0, 'expected active Shopee affiliate CTA blocks on built pages');
   const home = pages.get('index.html');
@@ -2601,7 +2602,8 @@ test('P1 /about/ page exists, is in sitemap, carries AboutPage JSON-LD, affiliat
   const crumbLd = blocks.find((b) => b['@type'] === 'BreadcrumbList');
   assert.ok(crumbLd, '/about/ must include BreadcrumbList JSON-LD');
 
-  assert.ok(html.includes('ลิงก์พันธมิตร'), '/about/ must include affiliate disclosure');
+  assert.ok(html.includes('ลิงก์แนะนำ (Affiliate)'), '/about/ must include affiliate disclosure');
+  assert.ok(html.includes('ไม่ใช่นายหน้าประกันภัย'), '/about/ must clarify non-broker status');
   assert.ok(html.includes('ข้อจำกัดความรับผิดชอบ'), '/about/ must include disclaimer');
   for (const url of [
     'https://www.mea.or.th/',
@@ -2720,7 +2722,7 @@ test('AdSense readiness: /privacy/ page exists, is in sitemap, has canonical, JS
     html.includes('https://adssettings.google.com/'),
     '/privacy/ must link to https://adssettings.google.com/',
   );
-  assert.ok(html.includes('ลิงก์พันธมิตร'), '/privacy/ must include Affiliate disclosure');
+  assert.ok(html.includes('ลิงก์แนะนำ (Affiliate)'), '/privacy/ must include Affiliate disclosure');
   assert.ok(html.includes(`href="${withBase('/about/')}"`), '/privacy/ must link back to /about/');
 });
 
