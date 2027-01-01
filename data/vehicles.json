@@ -8,13 +8,15 @@
       "gasohol95": 36.95,
       "gasohol91": 36.55,
       "diesel": 32.95,
-      "evOffPeak": 2.6,
+      "evOffPeak": 2.64,
       "evOnPeak": 5.8,
-      "evNormal": 4.2,
+      "evNormal": 4.18,
       "evPublicDc": 7.5,
+      "evCondoAc": 5.5,
       "homeChargeLosses": 0.9,
       "dcChargeLosses": 0.92
-    }
+    },
+    "resaleNote": "resale5Yr / resale10Yr คือสัดส่วนราคาที่รถแต่ละแบรนด์ขายต่อได้จริงในตลาดไทย (Toyota/Honda/Isuzu สูงสุด, NETA/Wuling ต่ำสุด) ใช้แทนอัตราเหมารวมแบบเดิม"
   },
   "evs": [
     {
@@ -32,7 +34,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 60,
-      "popularity": 98
+      "popularity": 98,
+      "resale5Yr": 0.46,
+      "resale10Yr": 0.2
     },
     {
       "slug": "byd-atto-3",
@@ -49,7 +53,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 80,
-      "popularity": 95
+      "popularity": 95,
+      "resale5Yr": 0.46,
+      "resale10Yr": 0.2
     },
     {
       "slug": "byd-seal",
@@ -66,7 +72,9 @@
       "seats": 5,
       "acChargingKw": 11,
       "dcChargingKw": 110,
-      "popularity": 88
+      "popularity": 88,
+      "resale5Yr": 0.46,
+      "resale10Yr": 0.2
     },
     {
       "slug": "byd-sealion-7",
@@ -83,7 +91,9 @@
       "seats": 5,
       "acChargingKw": 11,
       "dcChargingKw": 150,
-      "popularity": 72
+      "popularity": 72,
+      "resale5Yr": 0.46,
+      "resale10Yr": 0.2
     },
     {
       "slug": "mg4-electric",
@@ -100,7 +110,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 87,
-      "popularity": 86
+      "popularity": 86,
+      "resale5Yr": 0.42,
+      "resale10Yr": 0.18
     },
     {
       "slug": "ora-good-cat",
@@ -117,7 +129,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 80,
-      "popularity": 78
+      "popularity": 78,
+      "resale5Yr": 0.41,
+      "resale10Yr": 0.17
     },
     {
       "slug": "neta-v-ii",
@@ -134,7 +148,9 @@
       "seats": 5,
       "acChargingKw": 6.6,
       "dcChargingKw": 50,
-      "popularity": 80
+      "popularity": 80,
+      "resale5Yr": 0.37,
+      "resale10Yr": 0.15
     },
     {
       "slug": "neta-x",
@@ -151,7 +167,9 @@
       "seats": 5,
       "acChargingKw": 6.6,
       "dcChargingKw": 70,
-      "popularity": 70
+      "popularity": 70,
+      "resale5Yr": 0.36,
+      "resale10Yr": 0.14
     },
     {
       "slug": "deepal-s07",
@@ -168,7 +186,9 @@
       "seats": 5,
       "acChargingKw": 11,
       "dcChargingKw": 93,
-      "popularity": 66
+      "popularity": 66,
+      "resale5Yr": 0.42,
+      "resale10Yr": 0.18
     },
     {
       "slug": "deepal-l07",
@@ -185,7 +205,9 @@
       "seats": 5,
       "acChargingKw": 11,
       "dcChargingKw": 93,
-      "popularity": 60
+      "popularity": 60,
+      "resale5Yr": 0.42,
+      "resale10Yr": 0.18
     },
     {
       "slug": "aion-y-plus",
@@ -202,7 +224,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 80,
-      "popularity": 64
+      "popularity": 64,
+      "resale5Yr": 0.42,
+      "resale10Yr": 0.18
     },
     {
       "slug": "tesla-model-3",
@@ -219,7 +243,9 @@
       "seats": 5,
       "acChargingKw": 11,
       "dcChargingKw": 170,
-      "popularity": 84
+      "popularity": 84,
+      "resale5Yr": 0.48,
+      "resale10Yr": 0.22
     },
     {
       "slug": "geely-ex5",
@@ -236,7 +262,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 100,
-      "popularity": 93
+      "popularity": 93,
+      "resale5Yr": 0.43,
+      "resale10Yr": 0.19
     },
     {
       "slug": "deepal-s05",
@@ -253,7 +281,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 88,
-      "popularity": 85
+      "popularity": 85,
+      "resale5Yr": 0.41,
+      "resale10Yr": 0.17
     },
     {
       "slug": "jaecoo-j6",
@@ -270,7 +300,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 80,
-      "popularity": 79
+      "popularity": 79,
+      "resale5Yr": 0.38,
+      "resale10Yr": 0.16
     },
     {
       "slug": "aion-v",
@@ -287,7 +319,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 120,
-      "popularity": 68
+      "popularity": 68,
+      "resale5Yr": 0.41,
+      "resale10Yr": 0.17
     },
     {
       "slug": "zeekr-x",
@@ -304,7 +338,9 @@
       "seats": 5,
       "acChargingKw": 11,
       "dcChargingKw": 150,
-      "popularity": 70
+      "popularity": 70,
+      "resale5Yr": 0.42,
+      "resale10Yr": 0.18
     },
     {
       "slug": "chery-omoda-c5-ev",
@@ -321,7 +357,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 80,
-      "popularity": 77
+      "popularity": 77,
+      "resale5Yr": 0.36,
+      "resale10Yr": 0.14
     },
     {
       "slug": "wuling-cloud-ev",
@@ -338,7 +376,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 50,
-      "popularity": 63
+      "popularity": 63,
+      "resale5Yr": 0.37,
+      "resale10Yr": 0.15
     },
     {
       "slug": "mg-s5-ev",
@@ -355,7 +395,9 @@
       "seats": 5,
       "acChargingKw": 7,
       "dcChargingKw": 120,
-      "popularity": 81
+      "popularity": 81,
+      "resale5Yr": 0.43,
+      "resale10Yr": 0.19
     },
     {
       "slug": "tesla-model-y",
@@ -372,7 +414,9 @@
       "seats": 5,
       "acChargingKw": 11,
       "dcChargingKw": 170,
-      "popularity": 87
+      "popularity": 87,
+      "resale5Yr": 0.48,
+      "resale10Yr": 0.22
     },
     {
       "slug": "byd-m6",
@@ -389,7 +433,9 @@
       "seats": 7,
       "acChargingKw": 7,
       "dcChargingKw": 89,
-      "popularity": 83
+      "popularity": 83,
+      "resale5Yr": 0.46,
+      "resale10Yr": 0.2
     }
   ],
   "ices": [
@@ -406,7 +452,9 @@
       "maintenanceYear": 12000,
       "roadTaxYear": 1200,
       "seats": 5,
-      "popularity": 97
+      "popularity": 97,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
     },
     {
       "slug": "honda-city-turbo",
@@ -421,7 +469,9 @@
       "maintenanceYear": 13000,
       "roadTaxYear": 1200,
       "seats": 5,
-      "popularity": 94
+      "popularity": 94,
+      "resale5Yr": 0.58,
+      "resale10Yr": 0.33
     },
     {
       "slug": "honda-city-ehev",
@@ -436,7 +486,9 @@
       "maintenanceYear": 13500,
       "roadTaxYear": 1650,
       "seats": 5,
-      "popularity": 88
+      "popularity": 88,
+      "resale5Yr": 0.58,
+      "resale10Yr": 0.33
     },
     {
       "slug": "toyota-corolla-cross-hev",
@@ -451,7 +503,9 @@
       "maintenanceYear": 16000,
       "roadTaxYear": 2100,
       "seats": 5,
-      "popularity": 90
+      "popularity": 90,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
     },
     {
       "slug": "honda-hrv-ehev",
@@ -466,7 +520,9 @@
       "maintenanceYear": 15500,
       "roadTaxYear": 1650,
       "seats": 5,
-      "popularity": 85
+      "popularity": 85,
+      "resale5Yr": 0.58,
+      "resale10Yr": 0.33
     },
     {
       "slug": "toyota-camry-hev",
@@ -481,7 +537,9 @@
       "maintenanceYear": 18000,
       "roadTaxYear": 4500,
       "seats": 5,
-      "popularity": 74
+      "popularity": 74,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
     },
     {
       "slug": "mazda-2",
@@ -496,7 +554,9 @@
       "maintenanceYear": 12500,
       "roadTaxYear": 1350,
       "seats": 5,
-      "popularity": 70
+      "popularity": 70,
+      "resale5Yr": 0.5,
+      "resale10Yr": 0.27
     },
     {
       "slug": "nissan-almera",
@@ -511,7 +571,9 @@
       "maintenanceYear": 12000,
       "roadTaxYear": 1200,
       "seats": 5,
-      "popularity": 68
+      "popularity": 68,
+      "resale5Yr": 0.5,
+      "resale10Yr": 0.27
     },
     {
       "slug": "mitsubishi-xpander",
@@ -526,7 +588,9 @@
       "maintenanceYear": 14000,
       "roadTaxYear": 1650,
       "seats": 7,
-      "popularity": 76
+      "popularity": 76,
+      "resale5Yr": 0.5,
+      "resale10Yr": 0.27
     },
     {
       "slug": "isuzu-dmax",
@@ -541,7 +605,9 @@
       "maintenanceYear": 15000,
       "roadTaxYear": 2100,
       "seats": 5,
-      "popularity": 82
+      "popularity": 82,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
     },
     {
       "slug": "toyota-yaris-cross-hev",
@@ -556,7 +622,9 @@
       "maintenanceYear": 15000,
       "roadTaxYear": 1650,
       "seats": 5,
-      "popularity": 91
+      "popularity": 91,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
     },
     {
       "slug": "toyota-corolla-altis-hev",
@@ -571,7 +639,9 @@
       "maintenanceYear": 15500,
       "roadTaxYear": 1650,
       "seats": 5,
-      "popularity": 75
+      "popularity": 75,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
     },
     {
       "slug": "mazda-cx-30",
@@ -586,7 +656,9 @@
       "maintenanceYear": 16500,
       "roadTaxYear": 1650,
       "seats": 5,
-      "popularity": 72
+      "popularity": 72,
+      "resale5Yr": 0.5,
+      "resale10Yr": 0.27
     },
     {
       "slug": "honda-crv-ehev",
@@ -601,7 +673,9 @@
       "maintenanceYear": 18000,
       "roadTaxYear": 2100,
       "seats": 5,
-      "popularity": 80
+      "popularity": 80,
+      "resale5Yr": 0.58,
+      "resale10Yr": 0.33
     },
     {
       "slug": "mitsubishi-triton",
@@ -616,7 +690,9 @@
       "maintenanceYear": 15000,
       "roadTaxYear": 2100,
       "seats": 5,
-      "popularity": 78
+      "popularity": 78,
+      "resale5Yr": 0.5,
+      "resale10Yr": 0.27
     },
     {
       "slug": "honda-civic-ehev",
@@ -631,7 +707,9 @@
       "maintenanceYear": 13500,
       "roadTaxYear": 2500,
       "seats": 5,
-      "popularity": 89
+      "popularity": 89,
+      "resale5Yr": 0.58,
+      "resale10Yr": 0.33
     },
     {
       "slug": "toyota-veloz",
@@ -646,7 +724,112 @@
       "maintenanceYear": 12500,
       "roadTaxYear": 1650,
       "seats": 7,
-      "popularity": 77
+      "popularity": 77,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
+    },
+    {
+      "slug": "byd-sealion-6-dmi",
+      "brand": "BYD",
+      "model": "Sealion 6 DM-i",
+      "name": "BYD Sealion 6 DM-i",
+      "segment": "SUV ขนาดกลางปลั๊กอินไฮบริด (PHEV)",
+      "price": 999900,
+      "kmPerL": 24,
+      "fuelType": "PHEV (เบนซิน + ไฟฟ้า)",
+      "insuranceYear": 29000,
+      "maintenanceYear": 14000,
+      "roadTaxYear": 1650,
+      "seats": 5,
+      "popularity": 94,
+      "isPhev": true,
+      "resale5Yr": 0.5,
+      "resale10Yr": 0.26
+    },
+    {
+      "slug": "toyota-yaris-ativ-hev",
+      "brand": "Toyota",
+      "model": "Yaris Ativ HEV",
+      "name": "Toyota Yaris Ativ HEV",
+      "segment": "ซีดาน (B-Segment) ไฮบริด",
+      "price": 719000,
+      "kmPerL": 25,
+      "fuelType": "Gasohol 91",
+      "insuranceYear": 21000,
+      "maintenanceYear": 13000,
+      "roadTaxYear": 1650,
+      "seats": 5,
+      "popularity": 93,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
+    },
+    {
+      "slug": "toyota-fortuner",
+      "brand": "Toyota",
+      "model": "Fortuner 2.4 Leader",
+      "name": "Toyota Fortuner",
+      "segment": "PPV 7 ที่นั่ง",
+      "price": 1375000,
+      "kmPerL": 12.5,
+      "fuelType": "Diesel",
+      "insuranceYear": 33000,
+      "maintenanceYear": 18500,
+      "roadTaxYear": 4400,
+      "seats": 7,
+      "popularity": 88,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
+    },
+    {
+      "slug": "toyota-hilux-revo",
+      "brand": "Toyota",
+      "model": "Hilux Revo Prerunner",
+      "name": "Toyota Hilux Revo",
+      "segment": "กระบะ 4 ประตู",
+      "price": 860000,
+      "kmPerL": 13.5,
+      "fuelType": "Diesel",
+      "insuranceYear": 26000,
+      "maintenanceYear": 15500,
+      "roadTaxYear": 4400,
+      "seats": 5,
+      "popularity": 86,
+      "resale5Yr": 0.6,
+      "resale10Yr": 0.35
+    },
+    {
+      "slug": "ford-ranger",
+      "brand": "Ford",
+      "model": "Ranger XLS 4 ประตู",
+      "name": "Ford Ranger",
+      "segment": "กระบะ 4 ประตู",
+      "price": 899000,
+      "kmPerL": 12.5,
+      "fuelType": "Diesel",
+      "insuranceYear": 27000,
+      "maintenanceYear": 17000,
+      "roadTaxYear": 3600,
+      "seats": 5,
+      "popularity": 81,
+      "resale5Yr": 0.52,
+      "resale10Yr": 0.28
+    },
+    {
+      "slug": "honda-accord-ehev",
+      "brand": "Honda",
+      "model": "Accord e:HEV",
+      "name": "Honda Accord e:HEV",
+      "segment": "ซีดาน (D-Segment) ไฮบริด",
+      "price": 1529000,
+      "kmPerL": 22,
+      "fuelType": "Gasohol 91",
+      "insuranceYear": 36000,
+      "maintenanceYear": 18500,
+      "roadTaxYear": 3000,
+      "seats": 5,
+      "popularity": 79,
+      "resale5Yr": 0.58,
+      "resale10Yr": 0.33
     }
   ]
 }

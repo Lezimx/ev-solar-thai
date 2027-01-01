@@ -187,16 +187,12 @@ code {
     align-items: start;
   }
 
+  /* The form column scrolls with the page. The old sticky panel with a capped
+     height and its own scroller trapped the inputs in a 640 px window on a
+     1280x800 laptop. */
   .calc-form-col {
-    position: sticky;
-    top: 76px;
     margin-bottom: 0;
-  }
-
-  .calc-panel {
-    max-height: calc(100vh - 96px);
-    overflow-y: auto;
-    scrollbar-width: thin;
+    align-self: start;
   }
 }
 
@@ -557,6 +553,11 @@ code {
   color: var(--ink);
 }
 
+/* One reset for every text-ish control. `background-color` (longhand) is
+   deliberate: a `background` shorthand here would wipe the select chevron
+   declared below, and Chromium would then paint its own native triangle — the
+   "two arrows" bug. Appearance is reset on all three engines in this rule and
+   repeated on `select` right after, so no engine keeps the native arrow. */
 select,
 input[type="number"],
 input[type="search"],
@@ -566,28 +567,49 @@ input[type="text"] {
   font-family: inherit;
   font-size: 0.92rem;
   color: var(--ink);
-  background: #fff;
+  background-color: #fff;
   border: 1px solid #d1d5db;
   border-radius: var(--radius-sm);
+  -webkit-appearance: none;
+  -moz-appearance: none;
   appearance: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
+/* Every <select> paints exactly ONE arrow: the SVG chevron below. This is the
+   single source of truth for the chevron — no other rule may set a select
+   background image or re-enable a native appearance. `background-color` (never
+   the `background` shorthand) keeps our image, and `appearance: none` is forced
+   with `!important` because a lone `appearance: none` loses to the UA sheet on
+   some Chromium builds — that is the black triangle left of the gray chevron. */
 select {
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
+  background-color: #fff;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%234B5563' stroke-width='1.5'%3E%3Cpath d='M5.5 8 10 12.5 14.5 8'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 0.55rem center;
-  background-size: 18px;
-  padding-right: 2rem;
+  background-position: right 0.6rem center;
+  background-size: 18px 18px;
+  padding-right: 2.15rem;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
 }
 
-/* Legacy Edge/IE paint a native arrow even with `appearance: none`; without this
-   the SVG chevron above lands next to the browser's own triangle. */
+/* Chromium 135+ renders the new customizable <select> with its own picker
+   icon (▼) inside the control, beside our SVG chevron. Legacy Edge/IE paint a
+   native arrow even with `appearance: none`, and Safari keeps a details
+   marker. All three are removed here so exactly one arrow survives. */
+select::picker-icon {
+  display: none !important;
+  content: none !important;
+  opacity: 0 !important;
+}
+
+select::-webkit-details-marker {
+  display: none !important;
+}
+
 select::-ms-expand {
-  display: none;
+  display: none !important;
 }
 
 select:focus-visible,
@@ -686,6 +708,72 @@ input[type="range"]::-moz-range-thumb {
 .segmented input:focus-visible + span {
   outline: 2px solid var(--teal);
   outline-offset: 1px;
+}
+
+/* ---------- calculator mode switcher (EV vs ICE / EV ชน EV) ---------- */
+
+.mode-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.3rem;
+  padding: 0.28rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.mode-btn {
+  min-height: 44px;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--slate);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.mode-btn:hover {
+  color: var(--ink);
+  background: #fff;
+}
+
+.mode-btn.is-active {
+  background: var(--card);
+  border-color: var(--line);
+  color: var(--teal);
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.08);
+}
+
+.mode-btn:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+
+/* The PNG action is the only colour-accented ghost button in the row. */
+#btn-save-card {
+  border-color: var(--teal);
+  color: var(--teal);
+  font-weight: 600;
+}
+
+#btn-save-card:hover {
+  background: var(--teal-soft);
+}
+
+#btn-save-card[data-last-card-status="ok"] {
+  background: var(--teal-soft);
+  border-color: var(--teal);
+}
+
+#btn-save-card:disabled {
+  opacity: 0.85;
+  cursor: progress;
 }
 
 .radio-list {
@@ -1416,6 +1504,36 @@ input[type="range"]::-moz-range-thumb {
   text-align: left;
 }
 
+/* `ต่างกัน` names the winner instead of leaving two numbers to compare:
+   teal = EV cheaper, ochre = the combustion car cheaper, muted = a tie. */
+.data-table .diff {
+  font-weight: 600;
+}
+
+.data-table .diff-ev {
+  color: var(--teal-deep);
+}
+
+.data-table .diff-ice {
+  color: var(--ochre);
+}
+
+.data-table .diff-tie {
+  color: var(--slate-soft);
+  font-weight: 400;
+}
+
+/* Every grid/flex ancestor of a phone-width table must be able to shrink, or
+   the 4-column breakdown pushes the whole tab panel past 375 px. */
+.calc-result-col,
+.result-tabs,
+.tab-panel,
+.tab-panel > *,
+.compare-summary {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* On a phone the label column used to eat the whole viewport and push the data
    columns out of sight. Cap it, tighten the padding, and let the numbers show. */
 @media (max-width: 640px) {
@@ -1523,6 +1641,55 @@ input[type="range"]::-moz-range-thumb {
   overflow: visible;
 }
 
+/* Narrow viewport uses a shorter viewBox with larger relative type, so the axis
+   labels stay readable at 375 px instead of shrinking to ~4 px. */
+.chart-figure svg.is-compact .axis-text {
+  font-size: 13px;
+}
+
+.chart-figure svg.is-compact .marker-label {
+  font-size: 12px;
+}
+
+.chart-figure,
+.chart-mini,
+.chart-mini-host {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Break-even curve in Tab 1, directly under the monthly cashflow bars so the
+   crossing point is visible without opening Tab 2. */
+.chart-mini {
+  margin: 0.9rem 0 0.1rem;
+}
+
+/* Title + two-name legend. In `EV ชน EV` both swatches carry a model name
+   instead of the generic EV / รถน้ำมัน pair, so the mini chart is self-explaining. */
+.chart-mini-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 0.6rem;
+}
+
+.chart-mini-title {
+  margin: 0 0 0.1rem;
+  font-size: 0.73rem;
+  color: var(--slate-soft);
+  line-height: 1.45;
+}
+
+.chart-legend-mini {
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+}
+
+.chart-legend-mini .legend-item {
+  font-size: 0.7rem;
+}
+
 .chart-caption {
   color: var(--slate-soft);
   font-size: 0.74rem;
@@ -1583,6 +1750,20 @@ input[type="range"]::-moz-range-thumb {
   font-size: 10px;
   font-weight: 600;
   fill: var(--ink);
+}
+
+/* Break-even callout: a white pill behind the label so the two curves never
+   strike through the words "จ่ายเท่ากัน 3 เดือน". The rect is positioned and
+   clamped by app.js inside the plot box. */
+.marker-pill {
+  fill: #fff;
+  stroke: #d1d5db;
+  stroke-width: 1;
+  opacity: 0.97;
+}
+
+.chart-figure svg.is-compact .marker-pill {
+  stroke-width: 1;
 }
 
 /* ---------- CTAs, tool links, ads ---------- */
@@ -1780,9 +1961,50 @@ input[type="range"]::-moz-range-thumb {
 
 @media (min-width: 720px) {
   .filter-bar {
-    grid-template-columns: minmax(0, 1fr) 220px;
+    grid-template-columns: minmax(0, 1fr) 200px;
     align-items: center;
   }
+}
+
+@media (min-width: 1080px) {
+  .filter-bar {
+    grid-template-columns: minmax(0, 1.3fr) 190px 230px auto;
+  }
+}
+
+/* Same-budget chip: a checkbox that reads as a filter, not as a setting. */
+.filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  line-height: 1.25;
+}
+
+.filter-toggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--teal);
+}
+
+.filter-toggle:has(input:checked) {
+  border-color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 8%, #fff);
+}
+
+.filter-toggle input:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }
 
 .filter-count {
@@ -1965,6 +2187,14 @@ input[type="range"]::-moz-range-thumb {
   border-radius: var(--radius-sm);
   margin-top: 1rem;
   font-size: 0.86rem;
+}
+
+.empty-state p {
+  margin: 0 0 0.8rem;
+}
+
+.empty-state .btn {
+  margin: 0 auto;
 }
 
 /* ---------- misc ---------- */
@@ -2705,6 +2935,157 @@ input[type="range"]::-moz-range-thumb {
   }
 }
 
+/* ---------- sticky phone verdict bar (<= 960 px) ---------- */
+
+/* The sticky header would otherwise cover the verdict the jump button lands on,
+   and the card top is where "ดูผลเต็ม" points on both / and /compare/<slug>/. */
+#tco-result,
+#tco-verdict {
+  scroll-margin-top: 5.2rem;
+}
+
+.mobile-verdict-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: none;
+  padding: 0.45rem 0.75rem max(10px, env(safe-area-inset-bottom, 0px));
+  background: #0f172a;
+  color: #f8fafc;
+  border-top: 1px solid rgba(248, 250, 252, 0.14);
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.22);
+}
+
+.mobile-verdict-bar[hidden] {
+  display: none !important;
+}
+
+.mv-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 0.6rem;
+  row-gap: 0.05rem;
+  align-items: center;
+  min-height: 44px;
+  max-width: 44rem;
+  margin: 0 auto;
+}
+
+.mv-head {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.mv-pill {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.05rem 0.4rem;
+  border-radius: 5px;
+  border: 1px solid rgba(248, 250, 252, 0.25);
+  background: rgba(248, 250, 252, 0.1);
+  color: #f8fafc;
+}
+
+.mv-pill.ev {
+  background: rgba(20, 184, 166, 0.22);
+  border-color: rgba(94, 234, 212, 0.45);
+  color: #5eead4;
+}
+
+.mv-pill.ice {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fcd34d;
+}
+
+.mv-pill.tie {
+  background: rgba(148, 163, 184, 0.2);
+  border-color: rgba(203, 213, 225, 0.4);
+  color: #e2e8f0;
+}
+
+.mv-car,
+.mv-numbers {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mv-car {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.mv-numbers {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0;
+  font-size: 0.73rem;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.mv-cta {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  min-height: 42px;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 9px;
+  background: #14b8a6;
+  color: #04211f;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mv-cta:hover {
+  background: #2dd4bf;
+}
+
+@media (max-width: 960px) {
+  .mobile-verdict-bar.is-visible {
+    display: block;
+  }
+
+  /* Reserve the bar's height so the footer is never hidden behind it. */
+  body[data-page="tco"],
+  body[data-page="compare-detail"] {
+    padding-bottom: calc(4.7rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 640px) {
+  /* Four actions (link, LINE, PNG card, print) read as one wall when stacked.
+     A clean 2 × 2 grid keeps every label readable and every target 44 px tall. */
+  .btn-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+
+  .btn-row .btn {
+    min-height: 44px;
+    padding: 0.45rem 0.4rem;
+    font-size: 0.78rem;
+    line-height: 1.3;
+    text-align: center;
+    white-space: normal;
+  }
+}
+
 /* ---------- print ---------- */
 
 @media print {
@@ -2731,6 +3112,7 @@ input[type="range"]::-moz-range-thumb {
   .no-print,
   .advanced-panel,
   .loan-fields,
+  .mobile-verdict-bar,
   .hero-visual,
   .article-cover {
     display: none !important;
@@ -2828,4 +3210,128 @@ input[type="range"]::-moz-range-thumb {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ---------- v6.0 Phase 2: showroom rates, promos, trip controls ---------- */
+
+/* Loan interest inputs sit two-up beside the down-payment slider. */
+.rate-grid {
+  display: grid;
+  gap: 0.7rem;
+}
+
+@media (min-width: 560px) {
+  .rate-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.rate-grid input[type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Two showroom promo switches, stacked on a phone and side by side above 640. */
+.promo-grid {
+  display: grid;
+  gap: 0.5rem;
+}
+
+@media (min-width: 640px) {
+  .promo-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.promo-grid .switch:has(input:checked) {
+  border-color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 7%, #fff);
+}
+
+.promo-grid .switch-body em {
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+/* Road-trip simulator: itinerary mode + a typed distance. */
+.trip-controls {
+  display: grid;
+  gap: 0.7rem;
+  margin: 0.2rem 0 0.9rem;
+}
+
+@media (min-width: 640px) {
+  .trip-controls {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
+  }
+}
+
+.trip-controls .segmented {
+  flex-wrap: nowrap;
+}
+
+.trip-controls input[type="number"] {
+  max-width: 12rem;
+}
+
+/* ---------- EV ชน EV: side-by-side road trip table ---------- */
+
+/* Three columns (label · EV 1 · EV 2) so the two electric cars are read against
+   each other on the same trip instead of in two stacked cards. Numerals use the
+   tabular font so the two price columns line up on the decimal. */
+.trip-compare {
+  width: 100%;
+  min-width: 0;
+  margin-top: 0.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.trip-compare thead th:first-child {
+  width: 38%;
+  min-width: 0;
+}
+
+.trip-compare td.win {
+  color: var(--teal-dark, #0b4f4a);
+  font-weight: 700;
+}
+
+.trip-compare tr.highlight td {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: normal;
+}
+
+@media (max-width: 640px) {
+  /* The 520 px scroll floor of the wide tables is lifted for this 3-column one:
+     a Thai reader on a 375 px phone must see both cars without swiping. */
+  .trip-compare {
+    font-size: 0.82rem;
+  }
+
+  .trip-compare thead th:first-child {
+    width: 42%;
+  }
+
+  .trip-compare th,
+  .trip-compare td {
+    padding: 0.4rem 0.3rem;
+  }
+
+  .trip-compare tr.highlight td {
+    font-size: 0.8rem;
+    line-height: 1.45;
+  }
+
+  .mode-btn {
+    font-size: 0.76rem;
+    padding: 0.35rem 0.3rem;
+  }
+}
+
+/* Money the showroom is giving away reads in the teal accent, not as fine print. */
+.cell-note.is-deal {
+  color: var(--teal-dark, #0B4F4A);
+  font-weight: 600;
 }

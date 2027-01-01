@@ -21,6 +21,9 @@ import {
   RESALE,
   LIFESTYLES,
   isIndexablePair,
+  pairRelevance,
+  isSameBudgetPair,
+  SAME_BUDGET_THRESHOLD,
 } from './calc.mjs';
 import { esc, THB, km, truncate, jsonLd, createLinker, EDITORIAL_IMAGES } from './ui.mjs';
 import { guideCards, HOME_GUIDE_SLUGS, GUIDE_SLUGS } from './guides.mjs';
@@ -28,6 +31,8 @@ import {
   savingsPhrase,
   breakEvenText,
   pct,
+  mobileVerdictBar,
+  assumptionsInner,
   dcVerdictInner,
   dcKpis,
   dcTable,
@@ -40,13 +45,18 @@ import {
 const BASE = { annualKm: 15000, years: 10 };
 
 function staticSummary(ctx, ev, ice) {
+  /* Column 1 is the calculator default (15,000 km/yr) so the hero badge, the
+     pre-computed table and the interactive result can never disagree. */
   const scenarios = [
-    { perDay: 40, annual: 40 * 365 },
-    { perDay: 80, annual: 80 * 365 },
-  ].map((s) => ({ ...s, result: calcEvVsIce({ ev, ice, annualKm: s.annual, years: 10 }) }));
+    { annual: 15000, days: 365 },
+    { annual: 30000, days: 365 },
+  ].map((s) => ({
+    ...s,
+    label: `${km(s.annual)} กม./ปี (~${km(Math.round(s.annual / s.days))} กม./วัน)`,
+    result: calcEvVsIce({ ev, ice, annualKm: s.annual, years: 10 }),
+  }));
 
   const cell = (fmt) => scenarios.map((s) => `<td>${esc(fmt(s.result, s))}</td>`).join('');
-
   const rows = [
     ['ระยะทางต่อปี', (r, s) => `${km(s.annual)} กม.`],
     ['ค่าไฟฟ้า EV ต่อปี', (r) => THB(r.ev.energyPerYear)],
@@ -81,8 +91,7 @@ function staticSummary(ctx, ev, ice) {
           <thead>
             <tr>
               <th scope="col">ตัวชี้วัด (10 ปี)</th>
-              <th scope="col">40 กม./วัน</th>
-              <th scope="col">80 กม./วัน</th>
+              ${scenarios.map((s) => `<th scope="col">${esc(s.label)}</th>`).join('\n              ')}
             </tr>
           </thead>
           <tbody>
@@ -196,19 +205,16 @@ function relatedLinks(ctx, ui, evIndex, iceIndex) {
     </div>`;
 }
 
-function assumptionsCard() {
-  return `<div class="card">
+/**
+ * Tab 2 "สมมติฐานที่ใช้". The numbers come from the same `result` the chart and
+ * the table are built from, so a 0% EV loan, a brand-tier resale percentage, a
+ * condo ฿5.50/unit rate or an open showroom promo can never be contradicted by a
+ * hard-coded line here. app.js re-renders `#tco-assumptions` on every input.
+ */
+function assumptionsCard(result) {
+  return `<div class="card" id="tco-assumptions">
         <h3 class="card-title">สมมติฐานที่ใช้</h3>
-        <ul class="assumption-list">
-          <li>ค่าไฟ TOU off-peak ${formatNumber(TARIFFS.offPeak, 2)} บาท/kWh · มิเตอร์ปกติ ${formatNumber(TARIFFS.normal, 2)} บาท/kWh · DC สาธารณะ ${formatNumber(TARIFFS.publicDc, 2)} บาท/kWh</li>
-          <li>Gasohol 91 ${formatNumber(FUEL_PRICES['Gasohol 91'], 2)} · Gasohol 95 ${formatNumber(FUEL_PRICES['Gasohol 95'], 2)} · ดีเซล ${formatNumber(FUEL_PRICES.Diesel, 2)} บาท/ลิตร</li>
-          <li>สูญเสียตอนชาร์จบ้าน ~10% · DC ~8%</li>
-          <li>ดอกเบี้ย flat rate: EV ${formatNumber(FINANCE.evInterestRate, 2)}% · น้ำมัน ${formatNumber(FINANCE.iceInterestRate, 2)}% ต่อปี เงินดาวน์ ${FINANCE.downPaymentPct}% ผ่อน ${FINANCE.loanYears} ปี</li>
-          <li>มูลค่าขายต่อปีที่ 5: EV ${RESALE.evPctAt5Yr}% · น้ำมัน ${RESALE.icePctAt5Yr}% แล้วค่อย ๆ ลดลงตามอายุ</li>
-          <li>ค่า wallbox + มิเตอร์ TOU 25,000 บาท (บ้านมิเตอร์ปกติ 15,000 บาท · คอนโด 0 บาท)</li>
-          <li>ภาษีรถประจำปี (ป้ายภาษี) คิดตามขนาดมอเตอร์หรือเครื่องยนต์จริง: EV 250–600 บาท · รถน้ำมัน/ไฮบริด 1,200–4,500 บาท และถูกรวมในค่าใช้จ่ายต่อปีแล้ว</li>
-          <li>ยาง EV เปลี่ยนทุก ~40,000–50,000 กม. และราคาสูงกว่ายางรถน้ำมันประมาณ 20–30% — ตารางนี้ยังไม่คิดค่ายาง ควรเผื่อไว้ชุดละ 20,000–30,000 บาท</li>
-        </ul>
+        ${assumptionsInner(result)}
       </div>`;
 }
 
@@ -247,7 +253,7 @@ export function createPages(ctx, ui) {
     const verdict = buildVerdict(result);
     const tabs = ui.resultTabs({
       summary: ui.tcoResultShell(result),
-      yearly: [ui.tcoChartCard(), ui.tcoTableShell(result), assumptionsCard()].join('\n        '),
+      yearly: [ui.tcoChartCard(result), ui.tcoTableShell(result), assumptionsCard(result)].join('\n        '),
       trips: [ui.roadTripCard(result, 'chiangmai'), ui.rangeCard(result)].join('\n        '),
     });
 
@@ -278,8 +284,8 @@ export function createPages(ctx, ui) {
         <div class="card calc-panel">
           <div class="card-head">
             <div>
-              <h2 class="card-title">เครื่องคำนวณ EV vs ICE</h2>
-              <p class="card-sub">เลือก 2 รุ่น แล้วปรับระยะทาง ที่จอด และวิธีจ่ายเงิน</p>
+              <h2 class="card-title">เครื่องคำนวณ EV vs ICE · EV ชน EV</h2>
+              <p class="card-sub">สลับโหมดได้ทั้ง EV vs น้ำมัน/ไฮบริด และ EV ชน EV แล้วปรับระยะทาง ที่จอด และวิธีจ่ายเงิน</p>
             </div>
           </div>
           ${ui.tcoForm({ fixed: false, ev, ice })}
@@ -292,6 +298,8 @@ export function createPages(ctx, ui) {
     </div>
   </div>
 </section>
+
+${mobileVerdictBar(result)}
 
 <section class="section tight">
   <div class="container">
@@ -685,6 +693,9 @@ export function createPages(ctx, ui) {
   }
 
   function compareIndex() {
+    const brands = Array.from(
+      new Set([...EVS.map((v) => v.brand), ...ICES.map((v) => v.brand)].filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b));
     const segments = Array.from(
       new Set([...EVS.map((v) => v.segment), ...ICES.map((v) => v.segment)]),
     ).sort();
@@ -692,19 +703,34 @@ export function createPages(ctx, ui) {
     const pairs = [];
     for (const ev of EVS) {
       for (const ice of ICES) {
-        pairs.push({ ev, ice, score: (ev.popularity || 0) + (ice.popularity || 0) });
+        pairs.push({
+          ev,
+          ice,
+          relevance: pairRelevance(ev, ice),
+          sameBudget: isSameBudgetPair(ev, ice),
+          score: (ev.popularity || 0) + (ice.popularity || 0),
+        });
       }
     }
-    pairs.sort((a, b) => b.score - a.score || a.ev.slug.localeCompare(b.ev.slug));
+    // Relevance first: same-budget + high combined popularity, extreme price
+    // gaps last. A buyer landing on /compare/ sees real cross-shops at the top.
+    pairs.sort(
+      (a, b) =>
+        b.relevance - a.relevance ||
+        b.score - a.score ||
+        a.ev.slug.localeCompare(b.ev.slug) ||
+        a.ice.slug.localeCompare(b.ice.slug),
+    );
+    const sameBudgetCount = pairs.filter((pair) => pair.sameBudget).length;
 
     const body = `
 <section class="hero">
   <div class="container">
     <div class="hero-split">
       <div class="hero-copy">
-        <p class="eyebrow">${pairs.length} คู่เปรียบเทียบ</p>
+        <p class="eyebrow">${pairs.length} คู่เปรียบเทียบ · ${sameBudgetCount} คู่งบใกล้กัน</p>
         <h1>เทียบรถ EV กับรถน้ำมันและไฮบริด <span>ทุกคู่ในที่เดียว</span></h1>
-        <p class="lead">เลือกคู่ที่สนใจเพื่อดูจุดคุ้มทุน ค่าไฟต่อปี และต้นทุนสุทธิหลังหักมูลค่าขายต่อที่คำนวณไว้ล่วงหน้าแล้ว หรือค้นหาชื่อรถที่คุณกำลังตัดสินใจอยู่</p>
+        <p class="lead">เลือกคู่ที่สนใจเพื่อดูจุดคุ้มทุน ค่าไฟต่อปี และต้นทุนสุทธิหลังหักมูลค่าขายต่อที่คำนวณไว้ล่วงหน้าแล้ว — เรียงคู่ที่คนไทยเทียบกันจริงไว้บนสุด กรองตามแบรนด์ เซกเมนต์ หรือเฉพาะคู่งบใกล้กัน</p>
       </div>
       ${ui.heroImage(EDITORIAL_IMAGES.compareRoad)}
     </div>
@@ -713,10 +739,17 @@ export function createPages(ctx, ui) {
 
 <section class="section tight">
   <div class="container">
-    <div class="filter-bar">
+    <div class="filter-bar" data-compare-filters>
       <div>
         <label class="sr-only" for="compare-search">ค้นหารถ</label>
-        <input type="search" id="compare-search" placeholder="ค้นหา เช่น Dolphin, Yaris, SUV" autocomplete="off">
+        <input type="search" id="compare-search" placeholder="ค้นหา เช่น Dolphin, Yaris, Fortuner" autocomplete="off">
+      </div>
+      <div>
+        <label class="sr-only" for="compare-brand">กรองตามแบรนด์</label>
+        <select id="compare-brand">
+          <option value="">ทุกแบรนด์</option>
+          ${brands.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('\n          ')}
+        </select>
       </div>
       <div>
         <label class="sr-only" for="compare-segment">กรองตามเซกเมนต์</label>
@@ -725,18 +758,25 @@ export function createPages(ctx, ui) {
           ${segments.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('\n          ')}
         </select>
       </div>
+      <label class="filter-toggle" for="compare-same-budget">
+        <input type="checkbox" id="compare-same-budget">
+        <span>เฉพาะคู่งบใกล้กัน (±${THB(SAME_BUDGET_THRESHOLD)})</span>
+      </label>
     </div>
-    <p class="filter-count">แสดง <strong id="compare-count">${pairs.length}</strong> จาก ${pairs.length} คู่ · อัปเดตราคา ${esc(META.updated)}</p>
+    <p class="filter-count">แสดง <strong id="compare-count">${pairs.length}</strong> จาก ${pairs.length} คู่ · เรียงคู่ที่งบใกล้กันและมีคนค้นหามากที่สุดก่อน · อัปเดตราคา ${esc(META.updated)}</p>
     <div class="compare-grid">
       ${pairs.map((pair) => ui.compareCard(pair.ev, pair.ice)).join('\n      ')}
     </div>
-    <div class="empty-state" id="compare-empty" hidden>ไม่พบคู่ที่ตรงกับคำค้น — ลองพิมพ์ชื่อรุ่นให้สั้นลง หรือเลือก “ทุกเซกเมนต์”</div>
+    <div class="empty-state" id="compare-empty" hidden>
+      <p>ไม่พบคู่ที่ตรงกับเงื่อนไข — ลองพิมพ์ชื่อรุ่นให้สั้นลง หรือเปิดให้กว้างขึ้น</p>
+      <button class="btn btn-ghost btn-sm" type="button" data-reset-filters>ล้างตัวกรองทั้งหมด</button>
+    </div>
   </div>
 </section>
 
 <section class="section tight">
   <div class="container">
-    <div class="callout">ทุกคู่คำนวณจากสมมติฐานเดียวกัน: 15,000 กม./ปี, ชาร์จที่บ้านช่วง TOU, ซื้อสด, 10 ปี และหักมูลค่าขายต่อตามค่าเสื่อม — กดเข้าไปในแต่ละคู่เพื่อปรับระยะทาง การผ่อน และราคาจากใบเสนอราคาจริงของคุณ</div>
+    <div class="callout">ทุกคู่คำนวณจากสมมติฐานเดียวกัน: 15,000 กม./ปี, ชาร์จที่บ้านช่วง TOU, ซื้อสด, 10 ปี และหักมูลค่าขายต่อตามค่าเสื่อมของแต่ละแบรนด์ — กดเข้าไปในแต่ละคู่เพื่อปรับระยะทาง การผ่อน ดอกเบี้ย ราคาและโปรจากใบเสนอราคาจริงของคุณ</div>
     <div style="margin-top:1rem">${ui.decisionLinks(['evInsurance', 'carLoan'])}</div>
   </div>
 </section>`;
@@ -799,7 +839,7 @@ export function createPages(ctx, ui) {
 
     const tabs = ui.resultTabs({
       summary: ui.tcoResultShell(base),
-      yearly: [ui.tcoChartCard(), ui.tcoTableShell(base), summaryCard, assumptionsCard()].join(
+      yearly: [ui.tcoChartCard(base), ui.tcoTableShell(base), summaryCard, assumptionsCard(base)].join(
         '\n        ',
       ),
       trips: [ui.roadTripCard(base, 'huahin'), ui.rangeCard(base)].join('\n        '),
@@ -862,6 +902,8 @@ export function createPages(ctx, ui) {
     </div>
   </div>
 </section>
+
+${mobileVerdictBar(base)}
 
 <section class="section tight">
   <div class="container">
@@ -1467,7 +1509,7 @@ export function createPages(ctx, ui) {
         <li><strong>ค่าสูญเสียพลังงานตอนชาร์จ:</strong> ชาร์จ AC ที่บ้านสูญเสียประมาณ ${acLossPct}% (ประสิทธิภาพ ${formatNumber(HOME_CHARGE_EFFICIENCY * 100, 0)}%) · ชาร์จ DC สาธารณะสูญเสียประมาณ ${dcLossPct}% (ประสิทธิภาพ ${formatNumber(DC_CHARGE_EFFICIENCY * 100, 0)}%)</li>
         <li><strong>ราคาน้ำมันอ้างอิง:</strong> Gasohol 95 ${THB(FUEL_PRICES['Gasohol 95'], 2)} · Gasohol 91 ${THB(FUEL_PRICES['Gasohol 91'], 2)} · E20 ${THB(FUEL_PRICES.E20, 2)} · ดีเซล ${THB(FUEL_PRICES.Diesel, 2)} บาท/ลิตร</li>
         <li><strong>ไฟแนนซ์และดอกเบี้ย (flat rate):</strong> เงินดาวน์ ${FINANCE.downPaymentPct}% ผ่อน ${FINANCE.loanYears} ปี ดอกเบี้ย EV ${formatNumber(FINANCE.evInterestRate, 2)}%/ปี · รถน้ำมัน/ไฮบริด ${formatNumber(FINANCE.iceInterestRate, 2)}%/ปี</li>
-        <li><strong>อัตราค่าเสื่อมราคา (มูลค่าขายต่อ):</strong> ปีที่ 5 EV เหลือ ${RESALE.evPctAt5Yr}% (เพดานต่ำสุด ${RESALE.evFloorPct}% ที่ปีที่ ${RESALE.evFloorYear}) · รถน้ำมัน/ไฮบริด เหลือ ${RESALE.icePctAt5Yr}% (เพดานต่ำสุด ${RESALE.iceFloorPct}% ที่ปีที่ ${RESALE.iceFloorYear})</li>
+        <li><strong>อัตราค่าเสื่อมราคา (มูลค่าขายต่อ):</strong> แยกตามกลุ่มแบรนด์และสภาพคล่องตลาดมือสองไทย — รถน้ำมัน/ไฮบริดเจ้าตลาด (Toyota/Honda/Isuzu) ปีที่ 5 เหลือ ~58–60% (ปีที่ 10 ~33–35%), กลุ่มกลาง/PHEV (Mazda/Ford/BYD PHEV) ~50–52%, EV เจ้าตลาด (Tesla/BYD) ~46–48%, EV กลุ่มกลาง (MG/Deepal/GWM/AION/Geely) ~41–43% และ EV แบรนด์รอง ~36–38% (ค่าฐานกลาง ${RESALE.evPctAt5Yr}% / ${RESALE.icePctAt5Yr}% — ปรับแก้เองได้ในใบเสนอราคา)</li>
         <li><strong>โซลาร์รูฟ:</strong> ผลผลิตเฉลี่ย ${formatNumber(SOLAR.yieldPerKwpPerDay, 1)} หน่วย/kWp/วัน ค่าเสื่อมแผง ${formatNumber(SOLAR.degradation * 100, 1)}%/ปี ค่าบำรุงรักษา ${THB(SOLAR.annualMaintenance)}/ปี และค่าไฟบ้านอ้างอิง ${THB(SOLAR.retailRate, 2)}/หน่วย</li>
         <li><strong>รอบอัปเดตข้อมูล:</strong> ปรับปรุงราคารถ ค่าไฟ ราคาน้ำมัน และค่าเบี้ยประกันตามตลาดไทย (รอบล่าสุด ${esc(META.updated)} · ${EVS.length} รุ่น EV และ ${ICES.length} รุ่นน้ำมัน/ไฮบริด)</li>
       </ul>

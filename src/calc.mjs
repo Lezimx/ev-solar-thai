@@ -27,13 +27,16 @@ export const FUEL_PRICES = Object.freeze({
   'Gasohol 91': 36.55,
   'E20': 33.6,
   'Diesel': 32.95,
+  // A PHEV that has drained its pack burns the same benzine as any other car.
+  'PHEV (เบนซิน + ไฟฟ้า)': 36.55,
 });
 
 export const TARIFFS = Object.freeze({
-  offPeak: 2.6, // TOU 22:00–09:00 (รวม Ft + VAT โดยประมาณ)
+  offPeak: 2.64, // TOU 22:00–09:00 (รวม Ft + VAT โดยประมาณ)
   onPeak: 5.8, // TOU 09:00–22:00 (รวม Ft + VAT โดยประมาณ)
-  normal: 4.2, // มิเตอร์ปกติ บ้านอยู่อาศัย
+  normal: 4.18, // มิเตอร์ปกติ บ้านอยู่อาศัย
   publicDc: 7.5, // สถานีชาร์จ DC สาธารณะ
+  condoAc: 5.5, // ไฟ AC ส่วนกลางในคอนโด/หอพัก (บวกกำไรนิติบุคคล)
 });
 
 /** Fallback mix when the caller passes nothing at all. */
@@ -54,19 +57,43 @@ export const FINANCE = Object.freeze({
   iceInterestRate: 2.79,
 });
 
-/** Resale (depreciation) defaults — percentage of sticker price kept. */
+/**
+ * Resale (depreciation) defaults — percentage of sticker price kept.
+ *
+ * `evPctAt5Yr` / `icePctAt5Yr` are only the FALLBACK for a vehicle that carries
+ * no `resale5Yr` / `resale10Yr` of its own. Every car in data/vehicles.json now
+ * declares its brand-tier curve, because a Toyota Hilux and a NETA V-II do not
+ * lose value at anywhere near the same rate.
+ */
 export const RESALE = Object.freeze({
   evPctAt5Yr: 42,
   icePctAt5Yr: 55,
+  evPctAt10Yr: 20,
+  icePctAt10Yr: 32,
   evFloorPct: 15,
   iceFloorPct: 20,
   evFloorYear: 10,
   iceFloorYear: 10,
 });
 
+/** Thai brand resale tiers — the source of every `resale5Yr`/`resale10Yr`. */
+export const RESALE_TIERS = Object.freeze({
+  japaneseMainstream: Object.freeze({ label: 'Toyota / Honda / Isuzu', pct5: 0.6, pct10: 0.35 }),
+  japaneseSecond: Object.freeze({ label: 'Mazda / Mitsubishi / Nissan / Ford / BYD PHEV', pct5: 0.5, pct10: 0.27 }),
+  premiumEv: Object.freeze({ label: 'Tesla / BYD EV', pct5: 0.47, pct10: 0.21 }),
+  chineseMain: Object.freeze({ label: 'MG / Deepal / GWM / AION / Geely / Zeekr', pct5: 0.42, pct10: 0.18 }),
+  chineseBudget: Object.freeze({ label: 'NETA / Wuling / Omoda / Jaecoo', pct5: 0.37, pct10: 0.15 }),
+});
+
 /**
  * Realistic Thai charging lifestyles. The mix and the one-off home setup cost
  * travel together because they are the same real-world decision.
+ *
+ * `primaryRate` names the ONE tariff the buyer actually pays most of the time,
+ * so the single "อัตราค่าไฟหลัก" override edits the right number and the hint
+ * can quote the standard rate for the preset that is selected.
+ * `rates` carries preset-specific tariffs (a condo's shared AC meter is not
+ * billed at the same ฿4.18 as a house meter).
  */
 export const LIFESTYLES = Object.freeze([
   Object.freeze({
@@ -74,6 +101,7 @@ export const LIFESTYLES = Object.freeze([
     label: 'บ้านเดี่ยว/ทาวน์โฮม (ชาร์จ TOU กลางคืน)',
     shortLabel: 'บ้าน + TOU',
     mix: Object.freeze({ offPeak: 0.85, normal: 0, publicDc: 0.15 }),
+    primaryRate: 'offPeak',
     homeSetupCost: 25000,
     note: 'ชาร์จข้ามคืนที่บ้าน 85% + ตู้ DC สาธารณะ 15% · งบ wallbox + มิเตอร์ TOU ประมาณ 25,000 บาท',
   }),
@@ -82,14 +110,26 @@ export const LIFESTYLES = Object.freeze([
     label: 'บ้าน (มิเตอร์ปกติ)',
     shortLabel: 'บ้าน มิเตอร์ปกติ',
     mix: Object.freeze({ offPeak: 0, normal: 0.85, publicDc: 0.15 }),
+    primaryRate: 'normal',
     homeSetupCost: 15000,
     note: 'ชาร์จที่บ้านด้วยมิเตอร์เดิม 85% + ตู้ DC 15% · ค่า wallbox ประมาณ 15,000 บาท ไม่ต้องเปลี่ยนมิเตอร์',
+  }),
+  Object.freeze({
+    key: 'condo-ac',
+    label: 'คอนโด / หอพัก (ชาร์จ AC ส่วนกลาง)',
+    shortLabel: 'คอนโด AC',
+    mix: Object.freeze({ offPeak: 0, normal: 0.85, publicDc: 0.15 }),
+    primaryRate: 'normal',
+    rates: Object.freeze({ normal: TARIFFS.condoAc }),
+    homeSetupCost: 0,
+    note: 'ชาร์จตู้ AC ส่วนกลางของคอนโด 85% ที่ ฿5.50/หน่วย + ตู้ DC 15% · ไม่มีค่าติดตั้ง แต่ค่าไฟแพงกว่าบ้าน',
   }),
   Object.freeze({
     key: 'condo',
     label: 'คอนโด / ชาร์จตู้สาธารณะเป็นหลัก',
     shortLabel: 'คอนโด / DC สาธารณะ',
     mix: Object.freeze({ offPeak: 0, normal: 0, publicDc: 1 }),
+    primaryRate: 'publicDc',
     homeSetupCost: 0,
     note: 'ไม่มีที่ชาร์จที่บ้าน พึ่งตู้ DC สาธารณะ 100% · ไม่มีค่าติดตั้ง',
   }),
@@ -260,6 +300,18 @@ export function lifestyleFor(key) {
 }
 
 /**
+ * The one tariff a preset actually pays most of the time.
+ * Drives both the "อัตราค่าไฟหลัก" override and its live `ค่ามาตรฐาน …` hint,
+ * so the hint can never quote a rate the engine is not using.
+ */
+export function lifestyleStandardRate(lifestyle = LIFESTYLES[0]) {
+  const key = ['offPeak', 'normal', 'publicDc'].includes(lifestyle?.primaryRate)
+    ? lifestyle.primaryRate
+    : 'offPeak';
+  return { key, value: round(num(lifestyle?.rates?.[key], TARIFFS[key]), 2) };
+}
+
+/**
  * Straight-line (flat-rate) hire-purchase plan, the way Thai dealers quote it.
  * Interest is charged on the financed amount for the whole term.
  */
@@ -301,17 +353,49 @@ function loanPlan({ price, ratePct, mode, downPct, loanMonths, horizonMonths }) 
 }
 
 /**
+ * data/vehicles.json stores `resale5Yr` / `resale10Yr` as ratios (0.60, 0.35)
+ * because that is how a factor reads; the engine works in percentages (60, 35).
+ * Anything ≤ 1 is a ratio, anything above is already a percentage.
+ */
+export function resalePct(value, fallback) {
+  const n = num(value, NaN);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return n <= 1 ? round(n * 100, 2) : n;
+}
+
+/**
  * Resale percentage at any year, anchored on the 5-year retention and
  * decaying smoothly further out, floored per fuel type.
+ *
+ * Passing `pctAt10Yr` turns the curve into two straight-line-in-log segments
+ * (100% -> year-5 anchor -> year-10 anchor) so a brand-tier pair such as
+ * Toyota 60/35 and NETA 37/15 both land on their published numbers instead of
+ * a single made-up blanket rate. Without it the legacy one-segment curve runs
+ * unchanged, so old callers and fixtures keep their exact numbers.
  */
-export function resaleCurve(pctAt5Yr = RESALE.evPctAt5Yr, floorPct = RESALE.evFloorPct) {
+export function resaleCurve(
+  pctAt5Yr = RESALE.evPctAt5Yr,
+  floorPct = RESALE.evFloorPct,
+  pctAt10Yr = null,
+) {
   const base = clamp(num(pctAt5Yr, RESALE.evPctAt5Yr), 1, 100);
   const keepPerYear = (base / 100) ** (1 / 5);
   const floor = clamp(num(floorPct, RESALE.evFloorPct), 0, 100);
+  const anchor10 = clamp(num(pctAt10Yr, 0), 0, 100);
+  const hasAnchor = anchor10 > 0 && anchor10 <= base;
+  const keepAfter5 = hasAnchor ? (anchor10 / base) ** (1 / 5) : keepPerYear;
   return (year) => {
     const y = Math.max(0, num(year, 0));
-    return clamp(Math.max(100 * keepPerYear ** y, floor), 0, 100);
+    const raw = y <= 5 ? 100 * keepPerYear ** y : base * keepAfter5 ** (y - 5);
+    return clamp(Math.max(raw, floor), 0, 100);
   };
+}
+
+/** Percentage a vehicle keeps at year N from its own declared resale pair. */
+export function resalePctAt(spec = {}, year = 5, fallbackPct = RESALE.evPctAt5Yr) {
+  const pct5 = clamp(resalePct(spec?.resale5Yr, fallbackPct), 1, 100);
+  const pct10 = clamp(resalePct(spec?.resale10Yr, 0), 0, 100);
+  return round(resaleCurve(pct5, RESALE.evFloorPct, pct10 || null)(year), 1);
 }
 
 /** Realistic 80%-highway range in km (85% of the lab figure, never negative). */
@@ -350,6 +434,56 @@ export function closestHev(list = [], spec = {}) {
 export function hevSuggestion(list = [], spec = {}) {
   if (!spec || isHybridVehicle(spec)) return null;
   return closestHev(list, spec);
+}
+
+/** Closest-priced hybrid to an arbitrary price (used to anchor the chip to the EV). */
+export function closestHevToPrice(list = [], price = 0, excludeSlug = '') {
+  const candidates = (list || []).filter(
+    (item) => item && item.slug !== excludeSlug && isHybridVehicle(item),
+  );
+  if (!candidates.length) return null;
+  const target = Math.max(0, num(price, 0));
+  return candidates.reduce((best, item) =>
+    Math.abs(num(item.price, 0) - target) < Math.abs(num(best.price, 0) - target) ? item : best,
+  );
+}
+
+/**
+ * The 1-click HEV chip for a pair: the hybrid closest in price to the EV the
+ * buyer is looking at, so an ฿899,900 EV never offers a ฿599,900 hybrid.
+ * Returns null when the pair already compares that very hybrid.
+ */
+export function hevSwitchSuggestion(list = [], { ev, ice } = {}) {
+  const target = closestHevToPrice(list, ev?.price);
+  if (!target) return null;
+  if (ice?.slug && target.slug === ice.slug) return null;
+  return target;
+}
+
+/**
+ * Price gap under which two cars are genuinely cross-shopped in Thailand.
+ * Used by the /compare/ "เฉพาะคู่งบใกล้กัน" toggle and by the relevance sort,
+ * so the build order and the live filter can never disagree.
+ */
+export const SAME_BUDGET_THRESHOLD = 200000;
+
+/**
+ * Relevance of one EV-vs-ICE pair for a real buyer, largest first.
+ *
+ * A ฿1.75M Tesla against a ฿529k Almera is a page Google will never rank and no
+ * buyer will ever read, so it sinks; a same-budget, high-popularity pair such as
+ * BYD Atto 3 vs Honda HR-V e:HEV floats to the top.
+ */
+export function pairRelevance(ev, ice) {
+  const gap = Math.abs(num(ev?.price, 0) - num(ice?.price, 0));
+  const popularity = num(ev?.popularity, 0) + num(ice?.popularity, 0);
+  const sameBudget = gap <= SAME_BUDGET_THRESHOLD ? 1 : 0;
+  return round(sameBudget * 1000 + popularity - gap / 10000, 2);
+}
+
+/** True when the two cars sit inside the same Thai shopping budget band. */
+export function isSameBudgetPair(ev, ice) {
+  return Math.abs(num(ev?.price, 0) - num(ice?.price, 0)) <= SAME_BUDGET_THRESHOLD;
 }
 
 /**
@@ -437,20 +571,47 @@ export function calcEvVsIce(params = {}) {
   const months = years * 12;
 
   const lifestyle = lifestyleFor(params.lifestyle);
+  const primaryRate = ['offPeak', 'normal', 'publicDc'].includes(lifestyle.primaryRate)
+    ? lifestyle.primaryRate
+    : 'offPeak';
+  const lifestyleRate = (key) =>
+    num(lifestyle.rates?.[key], num(TARIFFS[key], TARIFFS.offPeak));
+  const standardRate = round(lifestyleRate(primaryRate), 2);
   const tariffs = {
-    offPeak: num(params.tariffs?.offPeak, TARIFFS.offPeak),
-    normal: num(params.tariffs?.normal, TARIFFS.normal),
-    publicDc: num(params.tariffs?.publicDc, TARIFFS.publicDc),
+    offPeak: num(params.tariffs?.offPeak, lifestyleRate('offPeak')),
+    normal: num(params.tariffs?.normal, lifestyleRate('normal')),
+    publicDc: num(params.tariffs?.publicDc, lifestyleRate('publicDc')),
+  };
+  /* The single "อัตราค่าไฟหลัก" override edits whichever tariff this preset
+     actually pays, so one field covers TOU / house meter / condo AC / DC. */
+  const electricityOverride =
+    params.electricityRate === undefined || params.electricityRate === null || params.electricityRate === ''
+      ? null
+      : clamp(num(params.electricityRate, standardRate), 0, 30);
+  if (electricityOverride !== null) tariffs[primaryRate] = electricityOverride;
+  const electricityRate = {
+    key: primaryRate,
+    standard: standardRate,
+    effective: round(tariffs[primaryRate], 2),
+    overridden: electricityOverride !== null && round(tariffs[primaryRate], 2) !== standardRate,
   };
   const mix = normalizeMix(params.mix ?? lifestyle.mix);
   const homeEfficiency = clamp(num(params.homeEfficiency, HOME_CHARGE_EFFICIENCY), 0.5, 1);
   const dcEfficiency = clamp(num(params.dcEfficiency, DC_CHARGE_EFFICIENCY), 0.5, 1);
 
-  const evPrice = Math.max(0, num(evSpec.price, 0));
-  const icePrice = Math.max(0, num(iceSpec.price, 0));
+  /* ---- showroom promos: cash discount already taken off the sticker ---- */
+  const evListPrice = Math.max(0, num(evSpec.price, 0));
+  const iceListPrice = Math.max(0, num(iceSpec.price, 0));
+  const evCashDiscount = clamp(num(params.evCashDiscount, 0), 0, evListPrice);
+  const iceCashDiscount = clamp(num(params.iceCashDiscount, 0), 0, iceListPrice);
+  const evPrice = Math.max(0, evListPrice - evCashDiscount);
+  const icePrice = Math.max(0, iceListPrice - iceCashDiscount);
+  const freeEvIns1 = toBool(params.freeEvIns1, false);
+  const freeWallbox = toBool(params.freeWallbox, false);
   const evEfficiency = num(evSpec.efficiencyKwhPer100km, 16) > 0 ? num(evSpec.efficiencyKwhPer100km, 16) : 16;
   const iceKmPerL = num(iceSpec.kmPerL, 15) > 0 ? num(iceSpec.kmPerL, 15) : 15;
-  const homeSetupCost = clamp(num(params.homeSetupCost, lifestyle.homeSetupCost), 0, 900000);
+  const homeSetupStandard = clamp(num(params.homeSetupCost, lifestyle.homeSetupCost), 0, 900000);
+  const homeSetupCost = freeWallbox ? 0 : homeSetupStandard;
 
   /* ---- EV energy cost / year ---- */
   const kwhPerYear = (annualKm * evEfficiency) / 100;
@@ -477,6 +638,12 @@ export function calcEvVsIce(params = {}) {
   const iceInsurance = Math.max(0, num(iceSpec.insuranceYear, 0));
   const iceMaintenance = Math.max(0, num(iceSpec.maintenanceYear, 0));
   const iceRoadTax = Math.max(0, num(iceSpec.roadTaxYear, 0));
+
+  /* Year-1 EV insurance is the single biggest line a Thai showroom throws in
+     for free; when the promo is on, that year is simply not paid — the annual
+     running cost stays honest and the credit lands in year-1 cashflow. */
+  const evInsuranceCredit = freeEvIns1 ? evInsurance : 0;
+  const evInsurancePaid = Math.max(0, evInsurance - evInsuranceCredit);
 
   const evRunning = evEnergyYear + evInsurance + evMaintenance + evRoadTax;
   const iceRunning = iceEnergyYear + iceInsurance + iceMaintenance + iceRoadTax;
@@ -509,19 +676,38 @@ export function calcEvVsIce(params = {}) {
   /* ---- monthly out-of-pocket (the number a buyer actually feels) ---- */
   const monthlyPaymentEv = evPlan.monthlyPayment;
   const monthlyPaymentIce = icePlan.monthlyPayment;
-  const monthlyFixedEv = (evInsurance + evMaintenance + evRoadTax) / 12;
+  const monthlyFixedEv = (evInsurancePaid + evMaintenance + evRoadTax) / 12;
   const monthlyFixedIce = (iceInsurance + iceMaintenance + iceRoadTax) / 12;
   const monthlyEnergyEv = evEnergyYear / 12;
   const monthlyEnergyIce = iceEnergyYear / 12;
   const monthlyTotalEv = monthlyPaymentEv + monthlyEnergyEv + monthlyFixedEv;
   const monthlyTotalIce = monthlyPaymentIce + monthlyEnergyIce + monthlyFixedIce;
 
-  /* ---- resale value ---- */
+  /* ---- resale value: each car keeps its own brand-tier curve ---- */
   const includeResale = toBool(params.includeResale, true);
-  const evResalePctAt5Yr = clamp(num(params.evResalePctAt5Yr, RESALE.evPctAt5Yr), 1, 100);
-  const iceResalePctAt5Yr = clamp(num(params.iceResalePctAt5Yr, RESALE.icePctAt5Yr), 1, 100);
-  const evCurve = resaleCurve(evResalePctAt5Yr, RESALE.evFloorPct);
-  const iceCurve = resaleCurve(iceResalePctAt5Yr, RESALE.iceFloorPct);
+  // Explicit param wins, then the car's own declared tier, then the legacy blanket rate.
+  const evResalePctAt5Yr = clamp(
+    num(params.evResalePctAt5Yr, resalePct(evSpec.resale5Yr, RESALE.evPctAt5Yr)),
+    1,
+    100,
+  );
+  const iceResalePctAt5Yr = clamp(
+    num(params.iceResalePctAt5Yr, resalePct(iceSpec.resale5Yr, RESALE.icePctAt5Yr)),
+    1,
+    100,
+  );
+  const evResalePctAt10Yr = clamp(
+    num(params.evResalePctAt10Yr, resalePct(evSpec.resale10Yr, 0)),
+    0,
+    100,
+  );
+  const iceResalePctAt10Yr = clamp(
+    num(params.iceResalePctAt10Yr, resalePct(iceSpec.resale10Yr, 0)),
+    0,
+    100,
+  );
+  const evCurve = resaleCurve(evResalePctAt5Yr, RESALE.evFloorPct, evResalePctAt10Yr || null);
+  const iceCurve = resaleCurve(iceResalePctAt5Yr, RESALE.iceFloorPct, iceResalePctAt10Yr || null);
   // Value is derived from the same 1-decimal percentage we display, so a
   // reader can check the maths on paper.
   const evResaleAt = (year) => round((evPrice * round(evCurve(year), 1)) / 100);
@@ -557,8 +743,10 @@ export function calcEvVsIce(params = {}) {
 
   for (let m = 1; m <= months; m += 1) {
     const settle = m === months ? 1 : 0;
+    // The free-insurance promo only ever removes 12 months of premium.
+    const evRunningTotal = evMonthlyRunning * m - evInsuranceCredit * Math.min(1, m / 12);
     const evValue =
-      evUpfront + evMonthlyRunning * m + evMonthlyPay * (m < evPayMonths ? m : evPayMonths) + settle * evBalloon;
+      evUpfront + evRunningTotal + evMonthlyPay * (m < evPayMonths ? m : evPayMonths) + settle * evBalloon;
     const iceValue =
       iceUpfront + iceMonthlyRunning * m + iceMonthlyPay * (m < icePayMonths ? m : icePayMonths) + settle * iceBalloon;
     const gap = iceValue - evValue;
@@ -614,6 +802,8 @@ export function calcEvVsIce(params = {}) {
     slug: evSpec.slug || '',
     segment: evSpec.segment || '',
     price: round(evPrice),
+    listPrice: round(evListPrice),
+    cashDiscount: round(evCashDiscount),
     upfront: round(evPlan.upfront + homeSetupCost),
     downPayment: round(evPlan.downPayment),
     financed: round(evPlan.financed),
@@ -625,6 +815,8 @@ export function calcEvVsIce(params = {}) {
     energyPerYear: round(evEnergyYear),
     energyPerMonth: round(monthlyEnergyEv),
     insurancePerYear: round(evInsurance),
+    insuranceYear1: round(evInsurancePaid),
+    freeInsuranceYear1: round(evInsuranceCredit),
     maintenancePerYear: round(evMaintenance),
     roadTaxPerYear: round(evRoadTax),
     yearlyCost: round(evRunning),
@@ -652,6 +844,8 @@ export function calcEvVsIce(params = {}) {
     segment: iceSpec.segment || '',
     fuelType: iceSpec.fuelType || 'Gasohol 91',
     price: round(icePrice),
+    listPrice: round(iceListPrice),
+    cashDiscount: round(iceCashDiscount),
     upfront: round(icePlan.upfront),
     downPayment: round(icePlan.downPayment),
     financed: round(icePlan.financed),
@@ -691,8 +885,23 @@ export function calcEvVsIce(params = {}) {
       note: lifestyle.note,
       mix: { ...mix },
       mixHomeShare: round(mix.offPeak + mix.normal, 3),
+      primaryRate,
     },
+    electricityRate,
+    tariffs: { ...tariffs },
     homeSetupCost: round(homeSetupCost),
+    homeSetupCostStandard: round(homeSetupStandard),
+    promos: {
+      freeEvIns1,
+      freeWallbox,
+      freeEvInsValue: round(evInsuranceCredit),
+      freeWallboxValue: round(homeSetupStandard - homeSetupCost),
+      evCashDiscount: round(evCashDiscount),
+      iceCashDiscount: round(iceCashDiscount),
+      totalValue: round(evInsuranceCredit + (homeSetupStandard - homeSetupCost) + evCashDiscount + iceCashDiscount),
+      any: freeEvIns1 || freeWallbox || evCashDiscount > 0 || iceCashDiscount > 0,
+    },
+    cashDiscount: { ev: round(evCashDiscount), ice: round(iceCashDiscount) },
     paymentMode,
     finance: {
       downPaymentPct: round(downPaymentPct, 0),
@@ -727,6 +936,8 @@ export function calcEvVsIce(params = {}) {
       included: includeResale,
       evPctAt5Yr: round(evResalePctAt5Yr, 0),
       icePctAt5Yr: round(iceResalePctAt5Yr, 0),
+      evPctAt10Yr: round(evResalePctAt10Yr, 0),
+      icePctAt10Yr: round(iceResalePctAt10Yr, 0),
       evFloorPct: RESALE.evFloorPct,
       iceFloorPct: RESALE.iceFloorPct,
       evValue: evResaleValue,
@@ -775,6 +986,641 @@ export function calcEvVsIce(params = {}) {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* 1c) EV vs EV — the same rigour, two electric cars                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Net gap under which two EVs are honestly a tie.
+ * A ฿10,000 difference over ten years is noise next to the test drive, so the
+ * verdict says `สูสีมาก` instead of pretending one car won.
+ */
+export const EV_EV_TIE_THRESHOLD = 15000;
+
+/**
+ * The closest-priced OTHER EV, for the moment the buyer flips into EV-vs-EV
+ * mode with one car already picked.
+ *
+ * Rule (deterministic and testable): among the other EVs, keep the ones whose
+ * sticker sits inside ±5 % of the selected car (a genuine cross-shop); the most
+ * popular of those wins, and the plain closest price decides the rest. With the
+ * current Thai dataset a ฿599,900 BYD Dolphin pairs with the ฿599,900 MG4
+ * Electric, and a ฿899,900 BYD Atto 3 with the ฿899,000 Chery Omoda C5 EV.
+ *
+ * @param {Array} list  every EV in data/vehicles.json
+ * @param {string|Object} slugOrSpec  the EV already selected (slug or spec)
+ */
+export function closestOtherEv(list = [], slugOrSpec = '') {
+  const slug = typeof slugOrSpec === 'string' ? slugOrSpec : String(slugOrSpec?.slug || '');
+  const selfSpec = (list || []).find((item) => item && item.slug === slug) || null;
+  const price = Math.max(
+    0,
+    num(selfSpec?.price, num(typeof slugOrSpec === 'object' ? slugOrSpec?.price : 0, 0)),
+  );
+  const candidates = (list || []).filter((item) => item && item.slug && item.slug !== slug);
+  if (!candidates.length) return null;
+  const band = Math.max(20000, price * 0.05);
+  const near = candidates.filter((item) => Math.abs(num(item.price, 0) - price) <= band);
+  const pool = near.length ? near : candidates;
+  return pool.reduce((best, item) => {
+    const gap = Math.abs(num(item.price, 0) - price);
+    const bestGap = Math.abs(num(best.price, 0) - price);
+    if (near.length) {
+      const pop = num(item.popularity, 0);
+      const bestPop = num(best.popularity, 0);
+      if (pop !== bestPop) return pop > bestPop ? item : best;
+    }
+    return gap < bestGap ? item : best;
+  }, pool[0]);
+}
+
+/**
+ * Compare two EVs over N years with exactly the maths the EV-vs-ICE page uses:
+ * effective prices after cash discounts, flat-rate financing, annual electricity
+ * from each car's own `efficiencyKwhPer100km` at the active charging preset
+ * (AC/DC losses included), insurance with the year-1 promo, maintenance, road
+ * tax, one shared Wallbox setup, per-brand resale tiers, real-world range and
+ * the 20→80 % DC time.
+ *
+ * The returned object carries the same keys as `calcEvVsIce()` — the second EV
+ * lives under the legacy `ice` key (and is also exposed as `ev2`) so every
+ * table, chart, LINE summary and share card keeps working unchanged.
+ *
+ * @param {EvSpec} evA  รถ EV คันที่ 1
+ * @param {EvSpec} evB  รถ EV คันที่ 2
+ * @param {Object} [opts] same options as calcEvVsIce(), plus `ev2InterestRate`,
+ *   `ev2ResalePctAt5Yr`, `ev2CashDiscount`, `freeEv2Ins1`
+ */
+export function calcEvVsEv(evA = {}, evB = {}, opts = {}) {
+  const first = evA || {};
+  const second = evB || {};
+
+  const annualKm = Math.max(0, num(opts.annualKm, DEFAULTS.annualKm));
+  const years = clamp(Math.round(num(opts.years, DEFAULTS.years)), 1, 20);
+  const months = years * 12;
+
+  /* ---- one charging preset, one electricity rate, both cars ---- */
+  const lifestyle = lifestyleFor(opts.lifestyle);
+  const primaryRate = ['offPeak', 'normal', 'publicDc'].includes(lifestyle.primaryRate)
+    ? lifestyle.primaryRate
+    : 'offPeak';
+  const lifestyleRate = (key) => num(lifestyle.rates?.[key], num(TARIFFS[key], TARIFFS.offPeak));
+  const standardRate = round(lifestyleRate(primaryRate), 2);
+  const tariffs = {
+    offPeak: num(opts.tariffs?.offPeak, lifestyleRate('offPeak')),
+    normal: num(opts.tariffs?.normal, lifestyleRate('normal')),
+    publicDc: num(opts.tariffs?.publicDc, lifestyleRate('publicDc')),
+  };
+  const electricityOverride =
+    opts.electricityRate === undefined || opts.electricityRate === null || opts.electricityRate === ''
+      ? null
+      : clamp(num(opts.electricityRate, standardRate), 0, 30);
+  if (electricityOverride !== null) tariffs[primaryRate] = electricityOverride;
+  const electricityRate = {
+    key: primaryRate,
+    standard: standardRate,
+    effective: round(tariffs[primaryRate], 2),
+    overridden: electricityOverride !== null && round(tariffs[primaryRate], 2) !== standardRate,
+  };
+  const mix = normalizeMix(opts.mix ?? lifestyle.mix);
+  const homeEfficiency = clamp(num(opts.homeEfficiency, HOME_CHARGE_EFFICIENCY), 0.5, 1);
+  const dcEfficiency = clamp(num(opts.dcEfficiency, DC_CHARGE_EFFICIENCY), 0.5, 1);
+  const homeWeight = mix.offPeak + mix.normal;
+  const homeBlend =
+    homeWeight > 0 ? (tariffs.offPeak * mix.offPeak + tariffs.normal * mix.normal) / homeWeight : 0;
+
+  /** Annual electricity for one EV — identical formula to calcEvVsIce(). */
+  const energyFor = (spec) => {
+    const efficiency =
+      num(spec.efficiencyKwhPer100km, 16) > 0 ? num(spec.efficiencyKwhPer100km, 16) : 16;
+    const kwhPerYear = (annualKm * efficiency) / 100;
+    const publicKwh = kwhPerYear * mix.publicDc;
+    const homeKwh = kwhPerYear - publicKwh;
+    const cost =
+      (homeKwh / homeEfficiency) * homeBlend + (publicKwh / dcEfficiency) * tariffs.publicDc;
+    return { efficiency, kwhPerYear, publicKwh, homeKwh, cost };
+  };
+
+  /* ---- showroom promos, per car ---- */
+  const aListPrice = Math.max(0, num(first.price, 0));
+  const bListPrice = Math.max(0, num(second.price, 0));
+  const aCashDiscount = clamp(num(opts.evCashDiscount, 0), 0, aListPrice);
+  const bCashDiscount = clamp(num(opts.ev2CashDiscount, 0), 0, bListPrice);
+  const aPrice = Math.max(0, aListPrice - aCashDiscount);
+  const bPrice = Math.max(0, bListPrice - bCashDiscount);
+  const freeInsA = toBool(opts.freeEvIns1, false);
+  const freeInsB = toBool(opts.freeEv2Ins1, false);
+  const freeWallbox = toBool(opts.freeWallbox, false);
+  const homeSetupStandard = clamp(num(opts.homeSetupCost, lifestyle.homeSetupCost), 0, 900000);
+  const homeSetupCost = freeWallbox ? 0 : homeSetupStandard;
+
+  const energyA = energyFor(first);
+  const energyB = energyFor(second);
+  const publicChargePremium = round(
+    Math.max(0, energyA.cost - (energyA.kwhPerYear / homeEfficiency) * tariffs.offPeak),
+  );
+
+  /* ---- financing ---- */
+  const paymentMode = opts.paymentMode === 'loan' ? 'loan' : 'cash';
+  const downPaymentPct = clamp(num(opts.downPaymentPct, FINANCE.downPaymentPct), 0, 90);
+  const loanYears = clamp(num(opts.loanYears, FINANCE.loanYears), 0.5, 10);
+  const loanMonths = Math.max(1, Math.round(loanYears * 12));
+  const aInterestRate = clamp(num(opts.evInterestRate, FINANCE.evInterestRate), 0, 30);
+  const bInterestRate = clamp(num(opts.ev2InterestRate, FINANCE.evInterestRate), 0, 30);
+  const aPlan = loanPlan({
+    price: aPrice,
+    ratePct: aInterestRate,
+    mode: paymentMode,
+    downPct: downPaymentPct,
+    loanMonths,
+    horizonMonths: months,
+  });
+  const bPlan = loanPlan({
+    price: bPrice,
+    ratePct: bInterestRate,
+    mode: paymentMode,
+    downPct: downPaymentPct,
+    loanMonths,
+    horizonMonths: months,
+  });
+
+  /* ---- fixed yearly costs, per car ---- */
+  const aInsurance = Math.max(0, num(first.insuranceYear, 0));
+  const aMaintenance = Math.max(0, num(first.maintenanceYear, 0));
+  const aRoadTax = Math.max(0, num(first.roadTaxYear, 0));
+  const bInsurance = Math.max(0, num(second.insuranceYear, 0));
+  const bMaintenance = Math.max(0, num(second.maintenanceYear, 0));
+  const bRoadTax = Math.max(0, num(second.roadTaxYear, 0));
+  const aInsCredit = freeInsA ? aInsurance : 0;
+  const bInsCredit = freeInsB ? bInsurance : 0;
+  const aInsPaid = Math.max(0, aInsurance - aInsCredit);
+  const bInsPaid = Math.max(0, bInsurance - bInsCredit);
+  const aRunning = energyA.cost + aInsurance + aMaintenance + aRoadTax;
+  const bRunning = energyB.cost + bInsurance + bMaintenance + bRoadTax;
+  const aMonthlyRunning = aRunning / 12;
+  const bMonthlyRunning = bRunning / 12;
+  const aMonthlyTotal =
+    aPlan.monthlyPayment + energyA.cost / 12 + (aInsPaid + aMaintenance + aRoadTax) / 12;
+  const bMonthlyTotal =
+    bPlan.monthlyPayment + energyB.cost / 12 + (bInsPaid + bMaintenance + bRoadTax) / 12;
+
+  /* ---- resale: each EV keeps its own brand-tier curve ---- */
+  const includeResale = toBool(opts.includeResale, true);
+  const aPct5 = clamp(num(opts.evResalePctAt5Yr, resalePct(first.resale5Yr, RESALE.evPctAt5Yr)), 1, 100);
+  const bPct5 = clamp(
+    num(opts.ev2ResalePctAt5Yr, resalePct(second.resale5Yr, RESALE.evPctAt5Yr)),
+    1,
+    100,
+  );
+  const aPct10 = clamp(num(opts.evResalePctAt10Yr, resalePct(first.resale10Yr, 0)), 0, 100);
+  const bPct10 = clamp(num(opts.ev2ResalePctAt10Yr, resalePct(second.resale10Yr, 0)), 0, 100);
+  const aCurve = resaleCurve(aPct5, RESALE.evFloorPct, aPct10 || null);
+  const bCurve = resaleCurve(bPct5, RESALE.evFloorPct, bPct10 || null);
+  const aResaleAt = (year) => round((aPrice * round(aCurve(year), 1)) / 100);
+  const bResaleAt = (year) => round((bPrice * round(bCurve(year), 1)) / 100);
+
+  /* ---- cumulative cost, sampled once per year ---- */
+  const aUpfront = aPlan.upfront + homeSetupCost;
+  const bUpfront = bPlan.upfront;
+  const aCumulative = [round(aUpfront, 0)];
+  const bCumulative = [round(bUpfront, 0)];
+  const savingsByYear = [round(bUpfront - aUpfront, 0)];
+  const netSavingsByYear = [
+    includeResale
+      ? round(bUpfront - bResaleAt(0) - (aUpfront - aResaleAt(0)), 0)
+      : round(bUpfront - aUpfront, 0),
+  ];
+
+  let crossing = -1;
+  let crossingFrac = 0;
+  let gapBefore = bUpfront - aUpfront;
+  let prevGap = gapBefore;
+  let aLast = aUpfront;
+  let bLast = bUpfront;
+
+  for (let m = 1; m <= months; m += 1) {
+    const settle = m === months ? 1 : 0;
+    const aRunningTotal = aMonthlyRunning * m - aInsCredit * Math.min(1, m / 12);
+    const bRunningTotal = bMonthlyRunning * m - bInsCredit * Math.min(1, m / 12);
+    const aValue =
+      aUpfront + aRunningTotal + aPlan.monthlyPayment * (m < aPlan.payMonths ? m : aPlan.payMonths) + settle * aPlan.balloon;
+    const bValue =
+      bUpfront + bRunningTotal + bPlan.monthlyPayment * (m < bPlan.payMonths ? m : bPlan.payMonths) + settle * bPlan.balloon;
+    const gap = bValue - aValue;
+    if (crossing === -1 && gap >= 0) {
+      crossing = m;
+      crossingFrac = gap === prevGap ? 0 : prevGap / (prevGap - gap);
+    }
+    gapBefore = prevGap;
+    prevGap = gap;
+    aLast = aValue;
+    bLast = bValue;
+    if (m % 12 === 0) {
+      const y = m / 12;
+      aCumulative.push(round(aValue, 0));
+      bCumulative.push(round(bValue, 0));
+      savingsByYear.push(round(gap, 0));
+      netSavingsByYear.push(
+        includeResale
+          ? round(bValue - bResaleAt(y) - (aValue - aResaleAt(y)), 0)
+          : round(gap, 0),
+      );
+    }
+  }
+
+  const grossA = round(aLast, 0);
+  const grossB = round(bLast, 0);
+  const aResaleValue = aResaleAt(years);
+  const bResaleValue = bResaleAt(years);
+  const netA = includeResale ? round(grossA - aResaleValue, 0) : grossA;
+  const netB = includeResale ? round(grossB - bResaleValue, 0) : grossB;
+
+  /* ---- break-even, monthly granularity ---- */
+  let breakEven = null;
+  let breakEvenReason = null;
+  if (aCumulative[0] < bCumulative[0]) {
+    breakEvenReason = 'ev-cheaper-day-0';
+  } else if (crossing !== -1) {
+    const exactMonths = crossing - 1 + clamp(crossingFrac, 0, 1);
+    const parts = splitMonths(exactMonths);
+    breakEven = { ...parts, monthsToBreakEven: round(exactMonths, 1) };
+  } else {
+    breakEvenReason = prevGap - gapBefore > 0 ? 'beyond-horizon' : 'never';
+  }
+
+  const difference = round(netB - netA);
+  const differenceGross = round(grossB - grossA);
+  const cheaper = difference > 0 ? 'ev' : difference < 0 ? 'ice' : 'tie';
+  const horizonKm = annualKm * years;
+  const pick = (array, y) => (y <= years ? round(array[y]) : null);
+
+  const sideOut = (spec, ctx) => ({
+    name: spec.name || 'รถ EV',
+    slug: spec.slug || '',
+    segment: spec.segment || '',
+    price: round(ctx.price),
+    listPrice: round(ctx.listPrice),
+    cashDiscount: round(ctx.cashDiscount),
+    upfront: round(ctx.plan.upfront + ctx.setup),
+    downPayment: round(ctx.plan.downPayment),
+    financed: round(ctx.plan.financed),
+    monthlyPayment: round(ctx.plan.monthlyPayment),
+    interestRate: round(ctx.interestRate, 2),
+    interestPaid: round(ctx.plan.interestPaid),
+    interestAllTerm: round(ctx.plan.interestAllTerm),
+    balloon: round(ctx.plan.balloon),
+    energyPerYear: round(ctx.energy.cost),
+    energyPerMonth: round(ctx.energy.cost / 12),
+    insurancePerYear: round(ctx.insurance),
+    insuranceYear1: round(ctx.insurancePaid),
+    freeInsuranceYear1: round(ctx.insuranceCredit),
+    maintenancePerYear: round(ctx.maintenance),
+    roadTaxPerYear: round(ctx.roadTax),
+    yearlyCost: round(ctx.running),
+    monthlyCost: round(ctx.running / 12),
+    monthlyTotal: round(ctx.monthlyTotal),
+    kwhPerYear: round(ctx.energy.kwhPerYear, 1),
+    kwhPerMonth: round(ctx.energy.kwhPerYear / 12, 1),
+    costPerKm: annualKm > 0 ? round(ctx.running / annualKm, 2) : 0,
+    totalPerKm: horizonKm > 0 ? round(ctx.gross / horizonKm, 2) : 0,
+    totalSpent: ctx.gross,
+    resalePct: round(ctx.curve(years), 1),
+    resaleValue: ctx.resaleValue,
+    netCost: ctx.net,
+    realWorldRangeKm: evRealWorldRangeKm(spec),
+    dc20to80Min: evDc20to80Min(spec),
+    batteryKwh: round(num(spec.batteryKwh, 0), 1),
+    efficiencyKwhPer100km: round(ctx.energy.efficiency, 1),
+    dcChargingKw: round(num(spec.dcChargingKw, 0), 0),
+    cumulative: ctx.cumulative,
+  });
+
+  const aOut = sideOut(first, {
+    price: aPrice,
+    listPrice: aListPrice,
+    cashDiscount: aCashDiscount,
+    plan: aPlan,
+    setup: homeSetupCost,
+    energy: energyA,
+    insurance: aInsurance,
+    insurancePaid: aInsPaid,
+    insuranceCredit: aInsCredit,
+    maintenance: aMaintenance,
+    roadTax: aRoadTax,
+    running: aRunning,
+    monthlyTotal: aMonthlyTotal,
+    interestRate: aInterestRate,
+    curve: aCurve,
+    gross: grossA,
+    resaleValue: aResaleValue,
+    net: netA,
+    cumulative: aCumulative,
+  });
+  const bOut = sideOut(second, {
+    price: bPrice,
+    listPrice: bListPrice,
+    cashDiscount: bCashDiscount,
+    plan: bPlan,
+    setup: 0,
+    energy: energyB,
+    insurance: bInsurance,
+    insurancePaid: bInsPaid,
+    insuranceCredit: bInsCredit,
+    maintenance: bMaintenance,
+    roadTax: bRoadTax,
+    running: bRunning,
+    monthlyTotal: bMonthlyTotal,
+    interestRate: bInterestRate,
+    curve: bCurve,
+    gross: grossB,
+    resaleValue: bResaleValue,
+    net: netB,
+    cumulative: bCumulative,
+  });
+
+  return {
+    mode: 'ev-ev',
+    years,
+    annualKm,
+    months,
+    lifestyle: {
+      key: lifestyle.key,
+      label: lifestyle.label,
+      shortLabel: lifestyle.shortLabel,
+      note: lifestyle.note,
+      mix: { ...mix },
+      mixHomeShare: round(mix.offPeak + mix.normal, 3),
+      primaryRate,
+    },
+    electricityRate,
+    tariffs: { ...tariffs },
+    homeSetupCost: round(homeSetupCost),
+    homeSetupCostStandard: round(homeSetupStandard),
+    promos: {
+      freeEvIns1: freeInsA,
+      freeEv2Ins1: freeInsB,
+      freeWallbox,
+      freeEvInsValue: round(aInsCredit),
+      freeEv2InsValue: round(bInsCredit),
+      freeWallboxValue: round(homeSetupStandard - homeSetupCost),
+      evCashDiscount: round(aCashDiscount),
+      ev2CashDiscount: round(bCashDiscount),
+      iceCashDiscount: round(bCashDiscount),
+      totalValue: round(
+        aInsCredit + bInsCredit + (homeSetupStandard - homeSetupCost) + aCashDiscount + bCashDiscount,
+      ),
+      any:
+        freeInsA ||
+        freeInsB ||
+        freeWallbox ||
+        aCashDiscount > 0 ||
+        bCashDiscount > 0,
+    },
+    cashDiscount: { ev: round(aCashDiscount), ice: round(bCashDiscount), ev2: round(bCashDiscount) },
+    paymentMode,
+    finance: {
+      downPaymentPct: round(downPaymentPct, 0),
+      loanYears: round(loanMonths / 12, 1),
+      loanMonths,
+      evInterestRate: round(aInterestRate, 2),
+      ev2InterestRate: round(bInterestRate, 2),
+      iceInterestRate: round(bInterestRate, 2),
+    },
+    loan: {
+      mode: paymentMode,
+      downPaymentPct: round(downPaymentPct, 0),
+      loanMonths,
+      monthsElapsed: Math.min(loanMonths, months),
+      ev: {
+        downPayment: round(aPlan.downPayment),
+        financed: round(aPlan.financed),
+        monthlyPayment: round(aPlan.monthlyPayment),
+        interestPaid: round(aPlan.interestPaid),
+        interestAllTerm: round(aPlan.interestAllTerm),
+        balloon: round(aPlan.balloon),
+      },
+      ice: {
+        downPayment: round(bPlan.downPayment),
+        financed: round(bPlan.financed),
+        monthlyPayment: round(bPlan.monthlyPayment),
+        interestPaid: round(bPlan.interestPaid),
+        interestAllTerm: round(bPlan.interestAllTerm),
+        balloon: round(bPlan.balloon),
+      },
+    },
+    resale: {
+      included: includeResale,
+      evPctAt5Yr: round(aPct5, 0),
+      icePctAt5Yr: round(bPct5, 0),
+      evPctAt10Yr: round(aPct10, 0),
+      icePctAt10Yr: round(bPct10, 0),
+      evFloorPct: RESALE.evFloorPct,
+      iceFloorPct: RESALE.evFloorPct,
+      evValue: aResaleValue,
+      iceValue: bResaleValue,
+    },
+    monthlyPaymentEv: round(aPlan.monthlyPayment),
+    monthlyPaymentIce: round(bPlan.monthlyPayment),
+    monthlyTotalEv: round(aMonthlyTotal),
+    monthlyTotalIce: round(bMonthlyTotal),
+    monthlyGap: round(bMonthlyTotal - aMonthlyTotal),
+    ev: aOut,
+    ev1: aOut,
+    ev2: bOut,
+    ice: bOut,
+    grossTco: { ev: grossA, ice: grossB, difference: differenceGross },
+    netTco: { ev: netA, ice: netB, difference, includeResale },
+    evResaleValue: aResaleValue,
+    iceResaleValue: bResaleValue,
+    netCostEv: netA,
+    netCostIce: netB,
+    yearly: Array.from({ length: years + 1 }, (_, y) => ({
+      year: y,
+      evCumulative: aCumulative[y],
+      iceCumulative: bCumulative[y],
+      saving: savingsByYear[y],
+      netSaving: netSavingsByYear[y],
+    })),
+    savingsByYear,
+    netSavingsByYear,
+    netSavings: {
+      year5: pick(savingsByYear, 5),
+      year7: pick(savingsByYear, 7),
+      year10: pick(savingsByYear, 10),
+    },
+    netSavingsAfterResale: {
+      year5: pick(netSavingsByYear, 5),
+      year7: pick(netSavingsByYear, 7),
+      year10: pick(netSavingsByYear, 10),
+    },
+    annualSaving: round(bRunning - aRunning),
+    publicChargePremium,
+    difference,
+    differenceGross,
+    cheaper,
+    cheaperOverHorizon: round(Math.abs(difference)),
+    breakEven,
+    breakEvenReason,
+  };
+}
+
+/**
+ * Both EVs on the same Thai highway trip: DC stops, charging minutes and trip
+ * electricity cost side by side, so a 150 kW car visibly beats a 60 kW car on
+ * the Chiang Mai run and the winner flips when the trip is short.
+ *
+ * `roundTrip` / `customKm` behave exactly like `calcRoadTrip()`.
+ */
+export function calcEvVsEvRoadTrip(evA = {}, evB = {}, opts = {}) {
+  const shared = {
+    routeId: opts.routeId,
+    customKm: opts.customKm,
+    roundTrip: opts.roundTrip,
+    energyRates: opts.energyRates,
+  };
+  const a = calcRoadTrip({ ...shared, ev: evA || {} });
+  const b = calcRoadTrip({ ...shared, ev: evB || {} });
+  const minutesDiff = round(a.chargeMinutes - b.chargeMinutes, 0);
+  const costDiff = round(a.evTripCost - b.evTripCost, 0);
+  const rangeDiff = round(b.realWorldRangeKm - a.realWorldRangeKm, 0);
+  return {
+    mode: 'ev-ev',
+    routeId: a.routeId,
+    route: a.route,
+    oneWayKm: a.oneWayKm,
+    roundTrip: a.roundTrip,
+    customKm: a.customKm,
+    tripLabel: a.tripLabel,
+    distanceKm: a.distanceKm,
+    stops: a.stops,
+    a,
+    b,
+    ev1: a,
+    ev2: b,
+    steps: { a: a.chargeMinutes, b: b.chargeMinutes },
+    chargeMinutesDiff: minutesDiff,
+    tripCostDiff: costDiff,
+    rangeDiff,
+    faster: minutesDiff > 0 ? 'b' : minutesDiff < 0 ? 'a' : 'tie',
+    cheaper: costDiff > 0 ? 'b' : costDiff < 0 ? 'a' : 'tie',
+    fasterBy: Math.abs(minutesDiff),
+    cheaperBy: Math.abs(costDiff),
+  };
+}
+
+/**
+ * Verdict for an EV-vs-EV result: which electric car to buy, why, and the three
+ * numbers that decide it — energy, resale tier, and range / DC speed.
+ * A net gap under `EV_EV_TIE_THRESHOLD` is reported as a genuine tie.
+ */
+export function buildEvVsEvVerdict(result = {}) {
+  const a = result.ev || {};
+  const b = result.ice || {};
+  const aName = a.name || 'EV คันที่ 1';
+  const bName = b.name || 'EV คันที่ 2';
+  const years = Math.max(1, Math.round(num(result.years, DEFAULTS.years)));
+  const annualKm = Math.max(0, num(result.annualKm, 0));
+  const difference = num(result.difference, 0); // > 0 => EV 1 cheaper net
+  const recommendation =
+    difference > EV_EV_TIE_THRESHOLD ? 'a' : difference < -EV_EV_TIE_THRESHOLD ? 'b' : 'tie';
+  const includedResale = result.resale?.included !== false;
+  const winner = recommendation === 'a' ? aName : bName;
+
+  const label =
+    recommendation === 'a'
+      ? `แนะนำ ${aName}`
+      : recommendation === 'b'
+        ? `แนะนำ ${bName}`
+        : 'สูสีมาก — เลือกจากระยะทางวิ่งจริงและศูนย์บริการ';
+
+  const energyGap = Math.round(num(b.energyPerYear, 0) - num(a.energyPerYear, 0));
+  const monthlyGap = Math.round(num(result.monthlyTotalIce, 0) - num(result.monthlyTotalEv, 0));
+  const resaleGap = Math.round(num(a.resaleValue, 0) - num(b.resaleValue, 0));
+  const rangeGap = Math.round(num(b.realWorldRangeKm, 0) - num(a.realWorldRangeKm, 0));
+  const dcGap = Math.round(num(a.dc20to80Min, 0) - num(b.dc20to80Min, 0));
+
+  const energyReason =
+    energyGap === 0
+      ? `ค่าไฟต่อปีเท่ากันที่ ${formatThb(a.energyPerYear)} (${formatNumber(annualKm)} กม./ปี)`
+      : `ค่าไฟ ${formatThb(a.energyPerYear)}/ปี ของ ${aName} เทียบ ${formatThb(
+          b.energyPerYear,
+        )}/ปี ของ ${bName} — ต่าง ${formatThb(Math.abs(energyGap))} ต่อปี`;
+  const resaleReason = includedResale
+    ? `มูลค่าขายต่อปีที่ ${years}: ${aName} ${formatPct(a.resalePct)} (${formatThb(
+        a.resaleValue,
+      )}) · ${bName} ${formatPct(b.resalePct)} (${formatThb(b.resaleValue)}) — ${
+        resaleGap === 0
+          ? 'ขายต่อได้พอ ๆ กัน'
+          : resaleGap > 0
+            ? `${aName} ขายต่อได้มากกว่า ${formatThb(resaleGap)}`
+            : `${bName} ขายต่อได้มากกว่า ${formatThb(-resaleGap)}`
+      }`
+    : `โหมดซื้อสดไม่หักมูลค่าขายต่อ — ต้นทุนรวม ${formatThb(result.grossTco?.ev)} เทียบ ${formatThb(
+        result.grossTco?.ice,
+      )}`;
+  const rangeReason = `วิ่งจริง ${formatNumber(a.realWorldRangeKm)} กม. (${aName}) เทียบ ${formatNumber(
+    b.realWorldRangeKm,
+  )} กม. (${bName}) · ชาร์จ DC 20→80% ${formatNumber(a.dc20to80Min)} เทียบ ${formatNumber(
+    b.dc20to80Min,
+  )} นาที — ${
+    rangeGap === 0 && dcGap === 0
+      ? 'ระยะและความเร็วชาร์จพอ ๆ กัน'
+      : rangeGap > 0
+        ? `${bName} วิ่งได้ไกลกว่า ${formatNumber(Math.abs(rangeGap))} กม.`
+        : `${aName} วิ่งได้ไกลกว่า ${formatNumber(Math.abs(rangeGap))} กม.`
+  }`;
+
+  let title;
+  let summary;
+  if (recommendation === 'tie') {
+    title = `${aName} กับ ${bName} สูสีกัน`;
+    summary = `ต่างกันเพียง ${formatThb(Math.abs(difference))} ใน ${years} ปี — ต่ำกว่าเกณฑ์ ${formatThb(
+      EV_EV_TIE_THRESHOLD,
+    )} จึงเลือกจากระยะทางวิ่งจริง ศูนย์บริการ และความชอบส่วนตัว`;
+  } else {
+    title = `ควรเลือก ${winner}`;
+    const gapText = includedResale
+      ? `ต้นทุนสุทธิถูกกว่า ${formatThb(Math.abs(difference))} ใน ${years} ปี`
+      : `ต้นทุนจ่ายรวมถูกกว่า ${formatThb(Math.abs(difference))} ใน ${years} ปี`;
+    const payback = result.breakEven
+      ? ` · คุ้มทุน ${result.breakEven.label}`
+      : result.breakEvenReason === 'ev-cheaper-day-0'
+        ? ' · ถูกกว่าตั้งแต่วันแรก'
+        : '';
+    summary = `${gapText} ที่ ${formatNumber(annualKm)} กม./ปี${payback}`;
+  }
+
+  const monthlyReason =
+    monthlyGap === 0
+      ? `รายจ่ายจริงต่อเดือนเท่ากันที่ ${formatThb(result.monthlyTotalEv)}`
+      : monthlyGap > 0
+        ? `รายจ่ายจริงต่อเดือน: ${aName} ${formatThb(result.monthlyTotalEv)} ถูกกว่า ${bName} ${formatThb(
+            result.monthlyTotalIce,
+          )} อยู่ ${formatThb(monthlyGap)}`
+        : `รายจ่ายจริงต่อเดือน: ${bName} ${formatThb(result.monthlyTotalIce)} ถูกกว่า ${aName} ${formatThb(
+            result.monthlyTotalEv,
+          )} อยู่ ${formatThb(-monthlyGap)}`;
+
+  return {
+    recommendation,
+    tone: recommendation === 'a' ? 'ev' : recommendation === 'b' ? 'ice' : 'tie',
+    label,
+    title,
+    summary,
+    reasons: [monthlyReason, energyReason, resaleReason, rangeReason],
+    threshold: EV_EV_TIE_THRESHOLD,
+  };
+}
+
+/**
+ * The one verdict builder every renderer should call: it routes an EV-vs-EV
+ * result to its own verdict and everything else to the EV-vs-ICE one, so no
+ * surface can accidentally print "แนะนำ ICE / HEV" on an EV-vs-EV comparison.
+ */
+export function verdictFor(result = {}) {
+  return result?.mode === 'ev-ev' ? buildEvVsEvVerdict(result) : buildVerdict(result);
+}
+
 function normalizeMix(mix) {
   const raw = {
     offPeak: Math.max(0, num(mix?.offPeak, CHARGING_MIX.offPeak)),
@@ -795,16 +1641,24 @@ function normalizeMix(mix) {
 /* ------------------------------------------------------------------ */
 
 /**
- * Five highway trips a Thai buyer actually asks about. The distance is the
- * real driving distance for the trip named, not a straight line.
+ * Five highway trips a Thai buyer actually asks about.
+ *
+ * `distanceKm` is always the true ONE-WAY highway distance. The round-trip
+ * multiplier lives in `calcRoadTrip({ roundTrip })` instead of being baked into
+ * some routes and not others, which is what made the old card impossible to
+ * read (Pattaya showed 300 "round trip" next to Chiang Mai's 700 one way).
  */
 export const THAI_ROAD_TRIPS = Object.freeze([
-  Object.freeze({ id: 'pattaya', label: 'กทม. – พัทยา (ไป-กลับ)', shortLabel: 'พัทยา', distanceKm: 300 }),
-  Object.freeze({ id: 'khaoyai', label: 'กทม. – เขาใหญ่ (ไป-กลับ)', shortLabel: 'เขาใหญ่', distanceKm: 360 }),
-  Object.freeze({ id: 'huahin', label: 'กทม. – หัวหิน (ไป-กลับ)', shortLabel: 'หัวหิน', distanceKm: 400 }),
-  Object.freeze({ id: 'chiangmai', label: 'กทม. – เชียงใหม่ (เที่ยวเดียว)', shortLabel: 'เชียงใหม่', distanceKm: 700 }),
-  Object.freeze({ id: 'phuket', label: 'กทม. – ภูเก็ต (เที่ยวเดียว)', shortLabel: 'ภูเก็ต', distanceKm: 850 }),
+  Object.freeze({ id: 'pattaya', label: 'กทม. – พัทยา', shortLabel: 'พัทยา', distanceKm: 150 }),
+  Object.freeze({ id: 'khaoyai', label: 'กทม. – เขาใหญ่', shortLabel: 'เขาใหญ่', distanceKm: 180 }),
+  Object.freeze({ id: 'huahin', label: 'กทม. – หัวหิน', shortLabel: 'หัวหิน', distanceKm: 200 }),
+  Object.freeze({ id: 'chiangmai', label: 'กทม. – เชียงใหม่', shortLabel: 'เชียงใหม่', distanceKm: 700 }),
+  Object.freeze({ id: 'phuket', label: 'กทม. – ภูเก็ต', shortLabel: 'ภูเก็ต', distanceKm: 850 }),
 ]);
+
+/** One-way distance the buyer may type instead of picking a preset. */
+export const ROAD_TRIP_CUSTOM_MIN = 50;
+export const ROAD_TRIP_CUSTOM_MAX = 2000;
 
 export const DEFAULT_ROAD_TRIP_ID = 'chiangmai';
 
@@ -835,6 +1689,8 @@ export function roadTripFor(routeId) {
  * @param {EvSpec} [params.ev]
  * @param {IceSpec} [params.ice]
  * @param {string} [params.routeId]   "pattaya" | "khaoyai" | "huahin" | "chiangmai" | "phuket"
+ * @param {number} [params.customKm]   one-way km typed by the buyer (50–2000), overrides the preset
+ * @param {boolean} [params.roundTrip=true] count the trip twice (ไป-กลับ) or once (ขาเดียว)
  * @param {number} [params.fuelPrice]
  * @param {{home?:number, publicDc?:number, offPeak?:number, homeEfficiency?:number, dcEfficiency?:number}} [params.energyRates]
  */
@@ -842,7 +1698,13 @@ export function calcRoadTrip(params = {}) {
   const evSpec = params.ev || {};
   const iceSpec = params.ice || {};
   const route = roadTripFor(params.routeId);
-  const distanceKm = route.distanceKm;
+  const roundTrip = toBool(params.roundTrip, true);
+  const typedKm = clamp(num(params.customKm, 0), 0, 100000);
+  const customKm = typedKm >= ROAD_TRIP_CUSTOM_MIN && typedKm <= ROAD_TRIP_CUSTOM_MAX
+    ? round(typedKm, 0)
+    : 0;
+  const oneWayKm = customKm > 0 ? customKm : route.distanceKm;
+  const distanceKm = oneWayKm * (roundTrip ? 2 : 1);
 
   const efficiency = num(evSpec.efficiencyKwhPer100km, 16) > 0 ? num(evSpec.efficiencyKwhPer100km, 16) : 16;
   const kmPerL = num(iceSpec.kmPerL, 15) > 0 ? num(iceSpec.kmPerL, 15) : 15;
@@ -882,7 +1744,11 @@ export function calcRoadTrip(params = {}) {
 
   return {
     routeId: route.id,
-    route: { id: route.id, label: route.label, shortLabel: route.shortLabel, distanceKm },
+    route: { id: route.id, label: route.label, shortLabel: route.shortLabel, oneWayKm: route.distanceKm },
+    oneWayKm,
+    roundTrip,
+    customKm: customKm > 0,
+    tripLabel: roundTrip ? 'ไป-กลับ' : 'ขาเดียว',
     distanceKm,
     realWorldRangeKm,
     firstLegKm: round(firstLegKm, 0),
@@ -1555,9 +2421,17 @@ export function calculateUsedEvTco(params = {}) {
   );
   const iceEnergyYear = (annualKm / iceKmPerL) * fuelPrice;
 
-  /* ---- depreciation: same curve the rest of the site uses ---- */
-  const evCurve = resaleCurve(RESALE.evPctAt5Yr, RESALE.evFloorPct);
-  const iceCurve = resaleCurve(RESALE.icePctAt5Yr, RESALE.iceFloorPct);
+  /* ---- depreciation: the same brand-tier curve the rest of the site uses ---- */
+  const evCurve = resaleCurve(
+    resalePct(evSpec.resale5Yr, RESALE.evPctAt5Yr),
+    RESALE.evFloorPct,
+    resalePct(evSpec.resale10Yr, RESALE.evPctAt10Yr) || null,
+  );
+  const iceCurve = resaleCurve(
+    resalePct(iceSpec.resale5Yr, RESALE.icePctAt5Yr),
+    RESALE.iceFloorPct,
+    resalePct(iceSpec.resale10Yr, RESALE.icePctAt10Yr) || null,
+  );
   const valueAtAge = (age) => round((newPrice * round(evCurve(age), 1)) / 100, 0);
   const usedResale = valueAtAge(ageYears + years);
   const usedDepreciation = Math.max(0, round(askingPrice - usedResale, 0));

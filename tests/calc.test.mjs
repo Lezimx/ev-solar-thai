@@ -2,11 +2,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calcEvVsIce,
+  calcEvVsEv,
+  calcEvVsEvRoadTrip,
+  buildEvVsEvVerdict,
+  verdictFor,
+  closestOtherEv,
+  EV_EV_TIE_THRESHOLD,
   calcChargingCost,
   calcSolarRoi,
   buildVerdict,
   describeSaving,
   resaleCurve,
+  resalePctAt,
+  resalePct,
   evRealWorldRangeKm,
   evDc20to80Min,
   calcRoadTrip,
@@ -14,7 +22,15 @@ import {
   roadTripFor,
   isHybridVehicle,
   hevSuggestion,
+  closestHevToPrice,
+  hevSwitchSuggestion,
   lifestyleFor,
+  lifestyleStandardRate,
+  pairRelevance,
+  isSameBudgetPair,
+  SAME_BUDGET_THRESHOLD,
+  ROAD_TRIP_CUSTOM_MIN,
+  ROAD_TRIP_CUSTOM_MAX,
   calculateDcNetworks,
   calculateUsedEvTco,
   DC_NETWORKS,
@@ -432,21 +448,34 @@ test('resale percentages are overridable per car', () => {
 /* ------------------------------------------------------------------ */
 
 test('lifestyle presets carry a realistic Thai mix and setup cost', () => {
-  assert.equal(LIFESTYLES.length, 3);
+  assert.equal(LIFESTYLES.length, 4);
   assert.deepEqual(
     LIFESTYLES.map((l) => l.key),
-    ['house-tou', 'house-normal', 'condo'],
+    ['house-tou', 'house-normal', 'condo-ac', 'condo'],
   );
   LIFESTYLES.forEach((l) => {
     assert.ok(l.label.length > 8);
     assert.ok(Number.isFinite(l.homeSetupCost));
     const sum = l.mix.offPeak + l.mix.normal + l.mix.publicDc;
     assert.ok(Math.abs(sum - 1) < 1e-9, `${l.key} mix must sum to 1`);
+    assert.ok(['offPeak', 'normal', 'publicDc'].includes(l.primaryRate), `${l.key} needs a primaryRate`);
   });
   assert.equal(lifestyleFor('condo').homeSetupCost, 0);
   assert.equal(lifestyleFor('house-tou').homeSetupCost, 25000);
   assert.equal(lifestyleFor('house-normal').homeSetupCost, 15000);
   assert.equal(lifestyleFor('nope').key, 'house-tou', 'unknown key falls back to the default');
+
+  /* The 4th preset: condo shared AC meter at ฿5.50/หน่วย, no install cost. */
+  const condoAc = lifestyleFor('condo-ac');
+  assert.equal(condoAc.label, 'คอนโด / หอพัก (ชาร์จ AC ส่วนกลาง)');
+  assert.equal(condoAc.homeSetupCost, 0);
+  assert.equal(condoAc.mix.normal, 0.85);
+  assert.equal(condoAc.mix.publicDc, 0.15);
+  assert.equal(lifestyleStandardRate(condoAc).value, 5.5);
+  assert.equal(lifestyleStandardRate(condoAc).key, 'normal');
+  assert.equal(lifestyleStandardRate(lifestyleFor('house-tou')).value, 2.64);
+  assert.equal(lifestyleStandardRate(lifestyleFor('house-normal')).value, 4.18);
+  assert.equal(lifestyleStandardRate(lifestyleFor('condo')).value, 7.5);
 });
 
 test('homeSetupCost lands in year 0 and follows the lifestyle default', () => {
@@ -579,11 +608,14 @@ test('calcChargingCost prices full, partial and monthly charging', () => {
   const dc = r.options.find((o) => o.key === 'publicDc');
 
   assert.equal(r.kwhPerMonth, 180);
-  assert.equal(offPeak.fullChargeCost, round((50 / 0.9) * 2.6));
-  assert.equal(offPeak.partialChargeCost, round((30 / 0.9) * 2.6));
-  assert.equal(normal.fullChargeCost, round((50 / 0.9) * 4.2));
+  /* v6.0: the home tariffs now carry Ft + VAT (TOU 2.64, normal 4.18). */
+  assert.equal(offPeak.fullChargeCost, round((50 / 0.9) * 2.64));
+  assert.equal(offPeak.partialChargeCost, round((30 / 0.9) * 2.64));
+  assert.equal(normal.fullChargeCost, round((50 / 0.9) * 4.18));
   assert.equal(dc.fullChargeCost, round((50 / 0.92) * 7.5));
-  assert.equal(offPeak.monthlyCost, round((180 / 0.9) * 2.6));
+  assert.equal(offPeak.monthlyCost, round((180 / 0.9) * 2.64));
+  assert.equal(offPeak.bahtPerKwh, 2.64);
+  assert.equal(normal.bahtPerKwh, 4.18);
   assert.equal(r.cheapest, 'offPeak');
   assert.equal(r.mixCost.perKm, round(r.mixCost.monthly / 1200, 2));
   assert.ok(r.realWorldRangeKm > 0);
@@ -597,8 +629,8 @@ test('calcChargingCost computes TOU meter payback against the normal meter', () 
     monthlyKm: 1200,
     touUpgradeCost: 3500,
   });
-  // home kWh = 180 * 0.85 = 153, saving = 153 / 0.9 * 1.6 = 272
-  assert.equal(r.tou.monthlySaving, round((153 / 0.9) * 1.6));
+  // home kWh = 180 * 0.85 = 153, saving = 153 / 0.9 * (4.18 - 2.64) = 262
+  assert.equal(r.tou.monthlySaving, round((153 / 0.9) * 1.54));
   assert.equal(r.tou.paybackMonths, round(3500 / r.tou.monthlySaving, 1));
   assert.equal(r.tou.paybackLabel, formatMonths(r.tou.monthlySaving > 0 ? 3500 / r.tou.monthlySaving : 0));
   assert.ok(r.tou.fiveYearSaving > 0);
@@ -869,18 +901,68 @@ test('a vehicle without roadTaxYear still costs what it did in v2', () => {
 /* v3 — road trip simulator                                           */
 /* ------------------------------------------------------------------ */
 
-test('THAI_ROAD_TRIPS exposes the five buyer routes with real distances', () => {
+test('THAI_ROAD_TRIPS stores the true ONE-WAY distance for every route', () => {
   assert.equal(THAI_ROAD_TRIPS.length, 5);
   const byId = Object.fromEntries(THAI_ROAD_TRIPS.map((route) => [route.id, route]));
   assert.deepEqual(Object.keys(byId).sort(), ['chiangmai', 'huahin', 'khaoyai', 'pattaya', 'phuket']);
-  assert.equal(byId.pattaya.distanceKm, 300);
-  assert.equal(byId.khaoyai.distanceKm, 360);
-  assert.equal(byId.huahin.distanceKm, 400);
+  /* One-way highway distances — the roundtrip multiplier lives in calcRoadTrip. */
+  assert.equal(byId.pattaya.distanceKm, 150);
+  assert.equal(byId.khaoyai.distanceKm, 180);
+  assert.equal(byId.huahin.distanceKm, 200);
   assert.equal(byId.chiangmai.distanceKm, 700);
   assert.equal(byId.phuket.distanceKm, 850);
-  assert.equal(byId.pattaya.label, 'กทม. – พัทยา (ไป-กลับ)');
-  assert.equal(byId.chiangmai.label, 'กทม. – เชียงใหม่ (เที่ยวเดียว)');
+  assert.equal(byId.pattaya.label, 'กทม. – พัทยา');
+  assert.equal(byId.chiangmai.label, 'กทม. – เชียงใหม่');
+  THAI_ROAD_TRIPS.forEach((route) => {
+    assert.ok(!/ไป-กลับ|เที่ยวเดียว/.test(route.label), `${route.id} label must stay direction-free`);
+  });
   assert.equal(roadTripFor('nowhere').id, 'chiangmai', 'unknown route falls back to the default');
+});
+
+test('roundTrip defaults to ไป-กลับ and the ขาเดียว switch halves the distance', () => {
+  const ev = { name: 'BYD Dolphin', batteryKwh: 44.9, efficiencyKwhPer100km: 14.8, dcChargingKw: 60 };
+  const ice = { name: 'Toyota Yaris Ativ', kmPerL: 16.5, fuelType: 'Gasohol 91' };
+
+  const round = calcRoadTrip({ ev, ice, routeId: 'chiangmai' });
+  assert.equal(round.roundTrip, true);
+  assert.equal(round.oneWayKm, 700);
+  assert.equal(round.distanceKm, 1400);
+  assert.equal(round.tripLabel, 'ไป-กลับ');
+
+  const one = calcRoadTrip({ ev, ice, routeId: 'chiangmai', roundTrip: false });
+  assert.equal(one.roundTrip, false);
+  assert.equal(one.oneWayKm, 700);
+  assert.equal(one.distanceKm, 700);
+  assert.equal(one.tripLabel, 'ขาเดียว');
+  assert.ok(one.iceTripCost < round.iceTripCost, 'a one-way trip must cost less fuel');
+
+  /* Pattaya: 150 km one way → 300 km by default, exactly as the card claims. */
+  const pattaya = calcRoadTrip({ ev, ice, routeId: 'pattaya' });
+  assert.equal(pattaya.distanceKm, 300);
+  assert.equal(calcRoadTrip({ ev, ice, routeId: 'pattaya', roundTrip: false }).distanceKm, 150);
+});
+
+test('a typed distance overrides the preset and obeys the trip mode', () => {
+  const ev = { name: 'BYD Dolphin', batteryKwh: 44.9, efficiencyKwhPer100km: 14.8, dcChargingKw: 60 };
+  const ice = { name: 'Toyota Yaris Ativ', kmPerL: 16.5, fuelType: 'Gasohol 91' };
+
+  const custom = calcRoadTrip({ ev, ice, routeId: 'pattaya', customKm: 400 });
+  assert.equal(custom.customKm, true);
+  assert.equal(custom.oneWayKm, 400);
+  assert.equal(custom.distanceKm, 800);
+
+  const customOne = calcRoadTrip({ ev, ice, routeId: 'pattaya', customKm: 400, roundTrip: false });
+  assert.equal(customOne.distanceKm, 400);
+
+  /* Out-of-range typing falls back to the preset instead of inventing a trip. */
+  const tooSmall = calcRoadTrip({ ev, ice, routeId: 'pattaya', customKm: ROAD_TRIP_CUSTOM_MIN - 1 });
+  assert.equal(tooSmall.customKm, false);
+  assert.equal(tooSmall.distanceKm, 300);
+  const tooBig = calcRoadTrip({ ev, ice, routeId: 'pattaya', customKm: ROAD_TRIP_CUSTOM_MAX + 1 });
+  assert.equal(tooBig.customKm, false);
+  const atMax = calcRoadTrip({ ev, ice, routeId: 'pattaya', customKm: ROAD_TRIP_CUSTOM_MAX, roundTrip: false });
+  assert.equal(atMax.customKm, true);
+  assert.equal(atMax.distanceKm, 2000);
 });
 
 test('a long-range EV reaches Pattaya round trip without a single stop', () => {
@@ -909,13 +991,20 @@ test('Chiang Mai and Phuket need multiple DC stops with real charging minutes', 
   assert.equal(cma.realWorldRangeKm, 258);
   assert.equal(cma.firstLegKm, 219);
   assert.equal(cma.nextLegKm, 168);
-  assert.equal(cma.stops, Math.ceil((700 - 258 * 0.85) / (258 * 0.65)));
-  assert.equal(cma.stops, 3);
-  assert.equal(phuket.stops, 4);
+  assert.equal(cma.distanceKm, 1400, 'Chiang Mai is 1,400 km round trip');
+  assert.equal(cma.stops, Math.ceil((1400 - 258 * 0.85) / (258 * 0.65)));
+  assert.equal(cma.stops, 8);
+  assert.equal(phuket.distanceKm, 1700);
+  assert.equal(phuket.stops, 9);
   assert.ok(phuket.stops > cma.stops);
   assert.equal(cma.chargeMinutes, cma.stops * cma.dc20to80Min);
-  assert.equal(cma.chargeMinutes, 108);
+  assert.equal(cma.chargeMinutes, 288);
   assert.equal(cma.needsStops, true);
+
+  /* The same trip on a one-way basis needs three stops, not eight. */
+  const oneWay = calcRoadTrip({ ev, ice, routeId: 'chiangmai', roundTrip: false });
+  assert.equal(oneWay.stops, 3);
+  assert.equal(oneWay.chargeMinutes, 108);
   assertCleanNumbers(cma);
   assertCleanNumbers(phuket);
 });
@@ -925,9 +1014,9 @@ test('the trip cost splits home charging from public DC and keeps the EV cheaper
   const ice = { name: 'Toyota Yaris Ativ', kmPerL: 16.5, fuelType: 'Gasohol 91' };
   const r = calcRoadTrip({ ev, ice, routeId: 'chiangmai', energyRates: { home: 2.6, publicDc: 7.5 } });
 
-  assert.equal(r.kwhUsed, round((700 * 14.8) / 100, 1));
+  assert.equal(r.kwhUsed, round((1400 * 14.8) / 100, 1));
   assert.equal(round(r.homeKwh + r.publicKwh, 1), r.kwhUsed);
-  assert.ok(r.publicKwh > r.homeKwh, 'most of a 700 km trip is public DC');
+  assert.ok(r.publicKwh > r.homeKwh, 'most of a 1,400 km trip is public DC');
   assert.ok(r.evTripCost > r.evHomeCost && r.evTripCost > r.evPublicCost);
   assert.ok(Math.abs(r.evTripCost - (r.evHomeCost + r.evPublicCost)) <= 1);
   assert.ok(r.iceTripCost > 0);
@@ -941,7 +1030,7 @@ test('the trip cost splits home charging from public DC and keeps the EV cheaper
 
 test('calcRoadTrip survives missing specs and a zero-range EV', () => {
   const bare = calcRoadTrip({ routeId: 'phuket' });
-  assert.equal(bare.distanceKm, 850);
+  assert.equal(bare.distanceKm, 1700);
   assert.equal(bare.realWorldRangeKm, 0);
   assert.equal(bare.stops, 0, 'an unknown range must not invent stops');
   assert.equal(bare.chargeMinutes, 0);
@@ -966,14 +1055,67 @@ test('hevSuggestion points at the closest-priced hybrid, never at the car itself
 
   assert.equal(isHybridVehicle(yaris), false);
   assert.equal(isHybridVehicle(city), true);
-  assert.equal(hevSuggestion(data.ices, yaris).slug, 'honda-city-ehev');
+  /* v6.0: the ฿719,000 Yaris Ativ HEV is now the nearest hybrid to a ฿549,000
+     Yaris Ativ, so the shortcut got sharper — not just wider. */
+  assert.equal(hevSuggestion(data.ices, yaris).slug, 'toyota-yaris-ativ-hev');
   assert.equal(hevSuggestion(data.ices, city), null, 'a hybrid must not suggest itself');
+
+  /* Every new Phase-2 hybrid and PHEV is recognised as a hybrid target. */
+  for (const slug of ['toyota-yaris-ativ-hev', 'honda-accord-ehev', 'byd-sealion-6-dmi']) {
+    const car = data.ices.find((v) => v.slug === slug);
+    assert.ok(car, `missing ${slug}`);
+    assert.equal(isHybridVehicle(car), true, `${slug} must count as a hybrid`);
+    assert.equal(hevSuggestion(data.ices, car), null, `${slug} must not suggest itself`);
+  }
 
   for (const ice of data.ices) {
     if (isHybridVehicle(ice)) continue;
     const suggestion = hevSuggestion(data.ices, ice);
     assert.ok(suggestion && suggestion.slug !== ice.slug, `${ice.slug} needs a hybrid suggestion`);
   }
+});
+
+test('hevSwitchSuggestion anchors the chip to the EV price, not the ICE', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const data = JSON.parse(await readFile(new URL('../data/vehicles.json', import.meta.url), 'utf8'));
+  const ices = data.ices;
+  const dolphin = data.evs.find((v) => v.slug === 'byd-dolphin');
+  const atto = data.evs.find((v) => v.slug === 'byd-atto-3');
+  const yaris = ices.find((v) => v.slug === 'toyota-yaris-ativ');
+  const city = ices.find((v) => v.slug === 'honda-city-ehev');
+  const yarisCross = ices.find((v) => v.slug === 'toyota-yaris-cross-hev');
+
+  /* ฿599,900 EV → the new ฿719,000 Yaris Ativ HEV is the nearest hybrid … */
+  assert.equal(hevSwitchSuggestion(ices, { ev: dolphin, ice: yaris }).slug, 'toyota-yaris-ativ-hev');
+  /* … but ฿899,900 EV → the ฿899,000 Yaris Cross HEV is nearer, so it must move. */
+  assert.equal(hevSwitchSuggestion(ices, { ev: atto, ice: yaris }).slug, 'toyota-yaris-cross-hev');
+  assert.equal(hevSwitchSuggestion(ices, { ev: atto, ice: city }).slug, 'toyota-yaris-cross-hev');
+  /* Already comparing that hybrid → no chip at all. */
+  assert.equal(hevSwitchSuggestion(ices, { ev: atto, ice: yarisCross }), null);
+  assert.equal(
+    hevSwitchSuggestion(ices, { ev: dolphin, ice: ices.find((v) => v.slug === 'toyota-yaris-ativ-hev') }),
+    null,
+  );
+  /* The old City e:HEV pair is no longer the closest hybrid, so it now shows one. */
+  assert.equal(hevSwitchSuggestion(ices, { ev: dolphin, ice: city }).slug, 'toyota-yaris-ativ-hev');
+
+  /* Brute force: every EV gets the genuinely closest hybrid. */
+  const hybrids = ices.filter((v) => isHybridVehicle(v));
+  for (const ev of data.evs) {
+    const target = hevSwitchSuggestion(ices, { ev, ice: yaris });
+    assert.ok(target, `${ev.slug} needs a hybrid chip`);
+    const best = Math.min(...hybrids.map((v) => Math.abs(v.price - ev.price)));
+    assert.equal(
+      Math.abs(target.price - ev.price),
+      best,
+      `${ev.slug} must get the closest-priced hybrid (${target.name})`,
+    );
+  }
+
+  /* The price helper never offers the car already selected, even as a fallback. */
+  const excluded = closestHevToPrice(ices, city.price, city.slug);
+  assert.ok(excluded && excluded.slug !== city.slug);
+  assert.equal(closestHevToPrice([], 800000), null, 'no hybrids → no suggestion');
 });
 
 /* ------------------------------------------------------------------ */
@@ -1337,4 +1479,672 @@ test('isIndexablePair filters pickups, extreme price gaps (>1.75x), and hatchbac
   assert.equal(isIndexablePair(ev('byd-dolphin'), ice('mitsubishi-xpander')), false);
   assert.equal(isIndexablePair(ev('byd-dolphin'), ice('toyota-veloz')), false);
   assert.equal(isIndexablePair(ev('neta-v-ii'), ice('mitsubishi-xpander')), false);
+});
+
+/* ------------------------------------------------------------------ */
+/* v6.0 Phase 2 — showroom loans, promos, tiers, filters, road trips  */
+/* ------------------------------------------------------------------ */
+
+test('editable loan rates: a 0% campaign and a custom rate both price correctly', () => {
+  const zero = calcEvVsIce({
+    ev: evSpec,
+    ice: iceSpec,
+    years: 5,
+    paymentMode: 'loan',
+    evInterestRate: 0,
+    iceInterestRate: 0,
+  });
+  assert.equal(zero.loan.ev.interestAllTerm, 0, '0% means zero interest on the EV');
+  assert.equal(zero.loan.ice.interestAllTerm, 0, '0% means zero interest on the ICE');
+  assert.equal(zero.loan.ev.financed, 510000);
+  assert.equal(zero.loan.ev.monthlyPayment, round(510000 / 60));
+  assert.equal(zero.loan.ev.monthlyPayment, 8500);
+
+  const custom = calcEvVsIce({
+    ev: evSpec,
+    ice: iceSpec,
+    years: 5,
+    paymentMode: 'loan',
+    evInterestRate: 1.99,
+    iceInterestRate: 3.5,
+  });
+  assert.equal(custom.finance.evInterestRate, 1.99);
+  assert.equal(custom.finance.iceInterestRate, 3.5);
+  assert.equal(custom.loan.ev.interestAllTerm, round((510000 * 1.99 * 5) / 100, 2));
+  assert.equal(custom.loan.ice.interestAllTerm, round((425000 * 3.5 * 5) / 100, 2));
+
+  /* A higher rate must cost more, and the two rates stay independent. */
+  const dearer = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5, paymentMode: 'loan', evInterestRate: 5 });
+  assert.ok(dearer.loan.ev.interestAllTerm > custom.loan.ev.interestAllTerm);
+  assert.equal(dearer.loan.ice.interestAllTerm, round((425000 * FINANCE.iceInterestRate * 5) / 100));
+  assertCleanNumbers(dearer);
+  assertCleanNumbers(zero);
+});
+
+test('the down payment percentage produces the baht figure the preview shows', () => {
+  for (const pct of [0, 15, 20, 40]) {
+    const r = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5, paymentMode: 'loan', downPaymentPct: pct });
+    assert.equal(r.loan.ev.downPayment, round((600000 * pct) / 100));
+    assert.equal(r.loan.ice.downPayment, round((500000 * pct) / 100));
+    assert.equal(r.loan.ev.downPayment + r.loan.ev.financed, 600000);
+    assert.equal(r.loan.ice.downPayment + r.loan.ice.financed, 500000);
+  }
+  const def = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5, paymentMode: 'loan' });
+  assert.equal(def.loan.ev.downPayment, round((600000 * FINANCE.downPaymentPct) / 100));
+  assert.equal(def.loan.ice.downPayment, round((500000 * FINANCE.downPaymentPct) / 100));
+});
+
+test('free 1st-year EV insurance removes exactly one year of premium', () => {
+  const base = calcEvVsIce({ ev: evSpec, ice: iceSpec, annualKm: 15000, years: 10 });
+  const free = calcEvVsIce({ ev: evSpec, ice: iceSpec, annualKm: 15000, years: 10, freeEvIns1: true });
+
+  assert.equal(free.promos.freeEvIns1, true);
+  assert.equal(free.promos.freeEvInsValue, evSpec.insuranceYear);
+  assert.equal(free.ev.insuranceYear1, 0);
+  assert.equal(free.ev.insurancePerYear, evSpec.insuranceYear, 'year 2 onward still pays the premium');
+
+  /* Every year sits exactly one premium below the no-promo run. */
+  for (const year of [1, 2, 5, 10]) {
+    assert.equal(
+      base.ev.cumulative[year] - free.ev.cumulative[year],
+      evSpec.insuranceYear,
+      'year ' + year + ' must drop by one premium',
+    );
+  }
+  assert.equal(
+    base.netCostIce - base.netCostEv - (free.netCostIce - free.netCostEv),
+    -evSpec.insuranceYear,
+  );
+  assert.ok(free.monthlyTotalEv < base.monthlyTotalEv, 'the year-1 monthly cashflow must drop');
+  assert.equal(base.monthlyTotalIce, free.monthlyTotalIce, 'the ICE has no such promo');
+  assert.equal(free.promos.freeWallbox, false);
+  assertCleanNumbers(free);
+});
+
+test('free Wallbox zeroes the home setup cost and nothing else', () => {
+  const base = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 10 });
+  const free = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 10, freeWallbox: true });
+
+  assert.equal(base.homeSetupCost, 25000);
+  assert.equal(free.homeSetupCost, 0);
+  assert.equal(free.homeSetupCostStandard, 25000, 'the standard price is still reported');
+  assert.equal(free.promos.freeWallboxValue, 25000);
+  assert.equal(free.ev.cumulative[0], 600000);
+  assert.equal(base.ev.cumulative[0], 625000);
+  /* A condo already has no install cost, so the promo is worth nothing there. */
+  const condo = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 10, lifestyle: 'condo', freeWallbox: true });
+  assert.equal(condo.promos.freeWallboxValue, 0);
+  assertCleanNumbers(free);
+});
+
+test('cash discounts come off the sticker price before down payment, loan and TCO', () => {
+  const r = calcEvVsIce({
+    ev: evSpec,
+    ice: iceSpec,
+    years: 5,
+    paymentMode: 'loan',
+    evCashDiscount: 50000,
+    iceCashDiscount: 20000,
+  });
+  assert.equal(r.ev.listPrice, 600000);
+  assert.equal(r.ev.cashDiscount, 50000);
+  assert.equal(r.ev.price, 550000);
+  assert.equal(r.ice.price, 480000);
+  assert.equal(r.cashDiscount.ev, 50000);
+  assert.equal(r.cashDiscount.ice, 20000);
+  assert.equal(r.loan.ev.downPayment, round((550000 * FINANCE.downPaymentPct) / 100));
+  assert.equal(r.loan.ev.financed, 550000 - r.loan.ev.downPayment);
+  assert.equal(r.evResaleValue, round((550000 * r.ev.resalePct) / 100));
+
+  /* A discount can never exceed the sticker price. */
+  const silly = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5, evCashDiscount: 9999999 });
+  assert.equal(silly.ev.price, 0);
+  assert.equal(silly.ev.cashDiscount, 600000);
+
+  /* An explicit zero discount is identical to passing nothing at all. */
+  const plain = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5 });
+  const zero = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5, evCashDiscount: 0 });
+  assert.equal(plain.netCostEv, zero.netCostEv);
+  assert.equal(plain.promos.any, false);
+  assertCleanNumbers(r);
+});
+
+test('promos report one combined baht total the reader can verify', () => {
+  const r = calcEvVsIce({
+    ev: evSpec,
+    ice: iceSpec,
+    years: 5,
+    freeEvIns1: true,
+    freeWallbox: true,
+    evCashDiscount: 30000,
+    iceCashDiscount: 10000,
+  });
+  assert.equal(r.promos.any, true);
+  assert.equal(r.promos.totalValue, evSpec.insuranceYear + 25000 + 30000 + 10000);
+  assert.equal(r.promos.evCashDiscount, 30000);
+  assert.equal(r.promos.iceCashDiscount, 10000);
+  assertCleanNumbers(r);
+});
+
+test('the 4th preset charges a condo AC meter at 5.50 and installs nothing', () => {
+  const tou = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 10, lifestyle: 'house-tou' });
+  const normal = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 10, lifestyle: 'house-normal' });
+  const condoAc = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 10, lifestyle: 'condo-ac' });
+  const condoDc = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 10, lifestyle: 'condo' });
+
+  assert.equal(condoAc.lifestyle.key, 'condo-ac');
+  assert.equal(condoAc.lifestyle.primaryRate, 'normal');
+  assert.equal(condoAc.electricityRate.standard, 5.5);
+  assert.equal(condoAc.electricityRate.effective, 5.5);
+  assert.equal(condoAc.electricityRate.overridden, false);
+  assert.equal(condoAc.homeSetupCost, 0);
+  assert.equal(condoAc.lifestyle.mix.normal, 0.85);
+  assert.equal(condoAc.lifestyle.mix.publicDc, 0.15);
+
+  /* Cheap to expensive home charging: TOU < normal meter < condo AC < pure DC. */
+  assert.ok(tou.ev.energyPerYear < normal.ev.energyPerYear);
+  assert.ok(normal.ev.energyPerYear < condoAc.ev.energyPerYear);
+  assert.ok(condoAc.ev.energyPerYear < condoDc.ev.energyPerYear);
+  assertCleanNumbers(condoAc);
+});
+
+test('the electricity rate override edits whichever tariff the preset pays', () => {
+  const cases = [
+    ['house-tou', 'offPeak', 2.64],
+    ['house-normal', 'normal', 4.18],
+    ['condo-ac', 'normal', 5.5],
+    ['condo', 'publicDc', 7.5],
+  ];
+  for (const [key, rateKey, standard] of cases) {
+    const base = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5, lifestyle: key });
+    assert.equal(base.electricityRate.key, rateKey, key + ' must edit ' + rateKey);
+    assert.equal(base.electricityRate.standard, standard);
+    assert.equal(base.electricityRate.overridden, false);
+
+    const cheap = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5, lifestyle: key, electricityRate: 1 });
+    assert.equal(cheap.electricityRate.effective, 1);
+    assert.equal(cheap.electricityRate.overridden, true);
+    assert.equal(cheap.tariffs[rateKey], 1);
+    assert.ok(cheap.ev.energyPerYear < base.ev.energyPerYear, key + ' must get cheaper');
+  }
+
+  /* Free home electricity is a legitimate (if unreal) override, not a
+     divide-by-zero — the 15% public-DC share is still billed. */
+  const base5 = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5 });
+  const free = calcEvVsIce({ ev: evSpec, ice: iceSpec, years: 5, electricityRate: 0 });
+  assert.equal(free.tariffs.offPeak, 0);
+  assert.ok(free.ev.energyPerYear > 0, 'public DC still costs money');
+  assert.ok(free.ev.energyPerYear < base5.ev.energyPerYear);
+  assertCleanNumbers(free);
+});
+
+test('brand-tier resale: Toyota keeps far more than NETA at 5 and 10 years', () => {
+  const toyota = { ...iceSpec, name: 'Toyota Hilux Revo', resale5Yr: 0.6, resale10Yr: 0.35 };
+  const neta = { ...evSpec, name: 'NETA V-II', resale5Yr: 0.37, resale10Yr: 0.15 };
+  const byd = { ...evSpec, name: 'BYD Dolphin', resale5Yr: 0.46, resale10Yr: 0.2 };
+  const tesla = { ...evSpec, name: 'Tesla Model 3', resale5Yr: 0.48, resale10Yr: 0.22 };
+
+  assert.equal(resalePctAt(toyota, 5), 60);
+  assert.equal(resalePctAt(toyota, 10), 35);
+  assert.equal(resalePctAt(neta, 5), 37);
+  assert.equal(resalePctAt(neta, 10), 15);
+  assert.equal(resalePctAt(byd, 5), 46);
+  assert.equal(resalePctAt(byd, 10), 20);
+  assert.equal(resalePctAt(tesla, 10), 22);
+
+  const five = calcEvVsIce({ ev: byd, ice: toyota, years: 5 });
+  assert.equal(five.resale.evPctAt5Yr, 46);
+  assert.equal(five.resale.icePctAt5Yr, 60);
+  assert.equal(five.ev.resalePct, 46);
+  assert.equal(five.ice.resalePct, 60);
+
+  const ten = calcEvVsIce({ ev: neta, ice: toyota, years: 10 });
+  assert.equal(ten.resale.evPctAt10Yr, 15);
+  assert.equal(ten.ev.resalePct, 15);
+  assert.equal(ten.ice.resalePct, 35);
+
+  /* A copier-friendly ratio (0.6) and a percentage (60) must agree. */
+  assert.equal(resalePct(0.6, 42), 60);
+  assert.equal(resalePct(60, 42), 60);
+  assert.equal(resalePct(undefined, 42), 42);
+
+  /* The reader's own year-5 override still wins over the car's tier. */
+  const overridden = calcEvVsIce({ ev: byd, ice: toyota, years: 5, evResalePctAt5Yr: 55 });
+  assert.equal(overridden.ev.resalePct, 55);
+  assert.equal(overridden.ice.resalePct, 60);
+});
+
+test('compare-directory relevance floats same-budget popular pairs to the top', () => {
+  assert.equal(SAME_BUDGET_THRESHOLD, 200000);
+  assert.equal(isSameBudgetPair({ price: 600000 }, { price: 760000 }), true);
+  assert.equal(isSameBudgetPair({ price: 600000 }, { price: 800001 }), false);
+  assert.equal(isSameBudgetPair({ price: 900000 }, { price: 700000 }), true);
+
+  const close = { price: 600000, popularity: 90 };
+  const far = { price: 1600000, popularity: 90 };
+  const ice = { price: 620000, popularity: 90 };
+  assert.ok(pairRelevance(close, ice) > pairRelevance(far, ice), 'same-budget must outrank an extreme gap');
+  assert.ok(pairRelevance(close, ice) > 0);
+  assert.ok(pairRelevance(far, ice) > 0);
+
+  /* Popularity breaks ties inside the same budget band. */
+  const popular = { price: 600000, popularity: 99 };
+  const quiet = { price: 600000, popularity: 50 };
+  assert.ok(pairRelevance(popular, ice) > pairRelevance(quiet, ice));
+});
+
+/* ------------------------------------------------------------------ */
+/* v6.1 QA polish — the live values Tab 2 "สมมติฐานที่ใช้" quotes      */
+/* ------------------------------------------------------------------ */
+
+test('the TCO result carries every live value the Tab 2 assumptions quote', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const data = JSON.parse(await readFile(new URL('../data/vehicles.json', import.meta.url), 'utf8'));
+  const dolphin = data.evs.find((v) => v.slug === 'byd-dolphin');
+  const atto = data.evs.find((v) => v.slug === 'byd-atto-3');
+  const yaris = data.ices.find((v) => v.slug === 'toyota-yaris-ativ');
+  const sealion = data.ices.find((v) => v.slug === 'byd-sealion-6-dmi');
+
+  /* A 0% EV campaign: the flat rate the page prints is the one the engine used,
+     and the ICE rate is untouched. */
+  const zero = calcEvVsIce({ ev: dolphin, ice: yaris, paymentMode: 'loan', evInterestRate: 0 });
+  assert.equal(zero.finance.evInterestRate, 0);
+  assert.equal(zero.finance.iceInterestRate, 2.79);
+  assert.equal(zero.ev.interestRate, 0);
+  assert.equal(zero.ev.interestPaid, 0);
+
+  /* Brand tiers, not the old global 42% / 55% defaults. */
+  assert.equal(zero.resale.evPctAt5Yr, 46);
+  assert.equal(zero.resale.icePctAt5Yr, 60);
+  const brand = calcEvVsIce({ ev: atto, ice: sealion, years: 5 });
+  assert.equal(brand.resale.evPctAt5Yr, 46);
+  assert.equal(brand.resale.icePctAt5Yr, 50);
+  assert.ok(brand.resale.evPctAt10Yr < brand.resale.evPctAt5Yr, '10-year resale is lower than year 5');
+
+  /* A percentage typed by the buyer wins over the car's tier. */
+  const typedResale = calcEvVsIce({ ev: atto, ice: sealion, years: 5, evResalePctAt5Yr: 33 });
+  assert.equal(typedResale.resale.evPctAt5Yr, 33);
+
+  /* Electricity: TOU default, condo AC 5.50, and a typed 6.50 override. */
+  const tou = calcEvVsIce({ ev: dolphin, ice: yaris });
+  assert.equal(tou.electricityRate.effective, 2.64);
+  assert.equal(tou.electricityRate.overridden, false);
+  const condo = calcEvVsIce({ ev: dolphin, ice: yaris, lifestyle: 'condo-ac' });
+  assert.equal(condo.electricityRate.effective, 5.5);
+  assert.equal(condo.electricityRate.overridden, false);
+  const typedRate = calcEvVsIce({ ev: dolphin, ice: yaris, lifestyle: 'condo-ac', electricityRate: 6.5 });
+  assert.equal(typedRate.electricityRate.effective, 6.5);
+  assert.equal(typedRate.electricityRate.overridden, true);
+  assert.equal(typedRate.tariffs.normal, 6.5);
+
+  /* Promos report the money they remove, so the assumption line can name it. */
+  const promos = calcEvVsIce({
+    ev: dolphin,
+    ice: yaris,
+    freeEvIns1: true,
+    freeWallbox: true,
+    evCashDiscount: 30000,
+  });
+  assert.equal(promos.promos.freeEvIns1, true);
+  assert.equal(promos.promos.freeWallbox, true);
+  assert.equal(promos.promos.evCashDiscount, 30000);
+  assert.equal(promos.promos.any, true);
+  assert.equal(promos.homeSetupCost, 0);
+  assert.ok(promos.promos.totalValue > 0);
+  assert.equal(promos.homeSetupCostStandard > 0, true, 'the standard setup cost stays visible');
+
+  /* With resale switched off the result says so instead of quoting a percentage. */
+  const noResale = calcEvVsIce({ ev: dolphin, ice: yaris, includeResale: false });
+  assert.equal(noResale.resale.included, false);
+});
+
+/* ------------------------------------------------------------------ */
+/* Milestone 6D (v6.2) — EV vs EV                                     */
+/* ------------------------------------------------------------------ */
+
+/** The real Thai dataset, read fresh for every Phase-3 test. */
+async function evEvFixture() {
+  const { readFile } = await import('node:fs/promises');
+  const data = JSON.parse(
+    await readFile(new URL('../data/vehicles.json', import.meta.url), 'utf8'),
+  );
+  return {
+    data,
+    bySlug: (slug) => data.evs.find((v) => v.slug === slug),
+  };
+}
+
+test('EV vs EV: calcEvVsEv prices both cars on one set of assumptions', async () => {
+  const { bySlug } = await evEvFixture();
+  const dolphin = bySlug('byd-dolphin');
+  const mg4 = bySlug('mg4-electric');
+  const r = calcEvVsEv(dolphin, mg4, { annualKm: 15000, years: 10 });
+
+  assert.equal(r.mode, 'ev-ev');
+  assert.equal(r.ev.slug, 'byd-dolphin');
+  assert.equal(r.ice.slug, 'mg4-electric');
+  assert.equal(r.ev1.slug, 'byd-dolphin', 'the first car is also exposed as ev1');
+  assert.equal(r.ev2.slug, 'mg4-electric', 'the second EV is exposed as ev2');
+  assert.equal(r.months, 120);
+  assert.equal(r.paymentMode, 'cash');
+  assert.equal(r.cheaper, r.difference > 0 ? 'ev' : r.difference < 0 ? 'ice' : 'tie');
+
+  /* Annual electricity is the exact EV-vs-ICE formula: each car's own
+     kWh/100 km, 85 % TOU + 15 % DC, AC 10 % / DC 8 % losses. */
+  const expectedEnergy = (spec) => {
+    const kwh = (15000 * spec.efficiencyKwhPer100km) / 100;
+    return (
+      ((kwh * 0.85) / 0.9) * TARIFFS.offPeak + ((kwh * 0.15) / 0.92) * TARIFFS.publicDc
+    );
+  };
+  assert.ok(Math.abs(r.ev.energyPerYear - expectedEnergy(dolphin)) <= 1);
+  assert.ok(Math.abs(r.ice.energyPerYear - expectedEnergy(mg4)) <= 1);
+  assert.ok(r.ice.energyPerYear > r.ev.energyPerYear, 'the thirstier EV costs more to run');
+
+  /* Real-world range and DC speed come from each car's own pack and rating. */
+  assert.equal(r.ev.realWorldRangeKm, evRealWorldRangeKm(dolphin));
+  assert.equal(r.ice.realWorldRangeKm, evRealWorldRangeKm(mg4));
+  assert.equal(r.ev.dc20to80Min, evDc20to80Min(dolphin));
+  assert.equal(r.ice.dc20to80Min, evDc20to80Min(mg4));
+  assertCleanNumbers(r);
+
+  assert.ok(
+    Math.abs(r.grossTco.ev - (r.netCostEv + r.ev.resaleValue)) <= 1,
+    'gross cost = net cost + resale value',
+  );
+  assert.equal(r.yearly.length, 11);
+});
+
+test('EV vs EV: the first column is identical to the EV-vs-ICE engine', async () => {
+  const { bySlug } = await evEvFixture();
+  const ev = bySlug('byd-dolphin');
+  const lease = {
+    annualKm: 15000,
+    years: 10,
+    paymentMode: 'loan',
+    downPaymentPct: 15,
+    loanYears: 5,
+    evInterestRate: 2.49,
+    freeEvIns1: true,
+    evCashDiscount: 10000,
+    includeResale: true,
+  };
+  const evEv = calcEvVsEv(ev, bySlug('mg4-electric'), lease);
+  const evIce = calcEvVsIce({
+    ev,
+    ice: { name: 'Dummy ICE', price: 600000, kmPerL: 15, fuelType: 'Gasohol 91' },
+    ...lease,
+    iceInterestRate: 2.79,
+  });
+  assert.deepEqual(evEv.ev, evIce.ev, 'the EV column must be the same engine, not a copy');
+});
+
+test('EV vs EV: a 0 % campaign prices both EVs at exactly financed ÷ งวด', async () => {
+  const { bySlug } = await evEvFixture();
+  const r = calcEvVsEv(bySlug('byd-dolphin'), bySlug('mg4-electric'), {
+    annualKm: 15000,
+    years: 10,
+    paymentMode: 'loan',
+    downPaymentPct: 15,
+    loanYears: 5,
+    evInterestRate: 0,
+    ev2InterestRate: 0,
+  });
+  for (const side of [r.ev, r.ice]) {
+    assert.equal(side.interestAllTerm, 0, 'zero interest must cost literally nothing');
+    /* The engine keeps the instalment at two decimals (same as calcEvVsIce), so a
+       0 % plan is exactly financed ÷ 60 with no interest dust. */
+    assert.equal(side.monthlyPayment, round(side.financed / 60, 2));
+    assert.equal(Math.round(side.monthlyPayment * 60), side.financed);
+  }
+  assert.equal(r.finance.evInterestRate, 0);
+  assert.equal(r.finance.ev2InterestRate, 0);
+  assert.equal(r.ev.downPayment, round((r.ev.price * 15) / 100, 0));
+  assertCleanNumbers(r);
+});
+
+test('EV vs EV: resale follows each brand tier and its 10-year anchor', async () => {
+  const { bySlug } = await evEvFixture();
+  const dolphinVsMg = calcEvVsEv(bySlug('byd-dolphin'), bySlug('mg4-electric'), { years: 10 });
+  assert.equal(dolphinVsMg.resale.evPctAt5Yr, 46, 'BYD EV tier is 46 %');
+  assert.equal(dolphinVsMg.resale.icePctAt5Yr, 42, 'MG tier is 42 %');
+  assert.equal(dolphinVsMg.resale.evPctAt10Yr, 20);
+  assert.equal(dolphinVsMg.resale.icePctAt10Yr, 18);
+  assert.equal(dolphinVsMg.ev.resalePct, 20, 'the year-10 anchor lands on the printed tier');
+  assert.equal(dolphinVsMg.ice.resalePct, 18);
+
+  const netaVsByd = calcEvVsEv(bySlug('neta-v-ii'), bySlug('byd-dolphin'), { years: 5 });
+  assert.equal(netaVsByd.ev.resalePct, 37, 'NETA tier is 37 %');
+  assert.equal(netaVsByd.ice.resalePct, 46);
+  assert.ok(netaVsByd.ev.resaleValue > 0 && netaVsByd.ice.resaleValue > 0);
+
+  /* A typed override still wins over the brand tier, per car. */
+  const typed = calcEvVsEv(bySlug('byd-dolphin'), bySlug('mg4-electric'), {
+    years: 5,
+    evResalePctAt5Yr: 30,
+    ev2ResalePctAt5Yr: 60,
+  });
+  assert.equal(typed.ev.resalePct, 30);
+  assert.equal(typed.ice.resalePct, 60);
+});
+
+test('EV vs EV: year-1 insurance promos apply per car and the Wallbox is shared once', async () => {
+  const { bySlug } = await evEvFixture();
+  const a = bySlug('byd-dolphin');
+  const b = bySlug('mg4-electric');
+  const base = calcEvVsEv(a, b, { years: 10 });
+  const freeA = calcEvVsEv(a, b, { years: 10, freeEvIns1: true });
+  const freeB = calcEvVsEv(a, b, { years: 10, freeEv2Ins1: true });
+
+  assert.equal(freeA.ev.insuranceYear1, 0);
+  assert.equal(freeA.ice.insuranceYear1, base.ice.insuranceYear1, 'the second car keeps paying');
+  assert.equal(freeB.ice.insuranceYear1, 0);
+  assert.equal(freeB.ev.insuranceYear1, base.ev.insuranceYear1, 'the first car keeps paying');
+  for (const year of [1, 5, 10]) {
+    assert.equal(base.ev.cumulative[year] - freeA.ev.cumulative[year], a.insuranceYear);
+    assert.equal(base.ice.cumulative[year] - freeB.ice.cumulative[year], b.insuranceYear);
+  }
+  assert.equal(freeA.promos.freeEvInsValue, a.insuranceYear);
+  assert.equal(freeB.promos.freeEv2InsValue, b.insuranceYear);
+  assert.equal(freeB.promos.freeEvInsValue, 0, 'the two promos are independent');
+  assert.equal(freeA.promos.any, true);
+
+  const wallbox = calcEvVsEv(a, b, { years: 10, freeWallbox: true });
+  assert.equal(wallbox.homeSetupCost, 0);
+  assert.ok(wallbox.homeSetupCostStandard > 0);
+  assert.equal(base.ev.upfront - wallbox.ev.upfront, wallbox.homeSetupCostStandard);
+  assert.equal(base.ice.upfront, wallbox.ice.upfront, 'only the first column carries the charger');
+
+  assertCleanNumbers(freeA);
+  assertCleanNumbers(freeB);
+  assertCleanNumbers(wallbox);
+});
+
+test('EV vs EV: cash discounts and the electricity override move both cars correctly', async () => {
+  const { bySlug } = await evEvFixture();
+  const a = bySlug('byd-dolphin');
+  const b = bySlug('mg4-electric');
+  const base = calcEvVsEv(a, b, { years: 10 });
+  const disc = calcEvVsEv(a, b, { years: 10, evCashDiscount: 30000, ev2CashDiscount: 20000 });
+
+  assert.equal(disc.ev.price, a.price - 30000);
+  assert.equal(disc.ice.price, b.price - 20000);
+  assert.equal(disc.ev.listPrice, a.price);
+  assert.equal(disc.ice.listPrice, b.price);
+  assert.equal(disc.promos.evCashDiscount, 30000);
+  assert.equal(disc.promos.ev2CashDiscount, 20000);
+  assert.equal(disc.cashDiscount.ev2, 20000);
+  assert.ok(disc.ev.netCost < base.ev.netCost, 'a discount lowers the net cost');
+
+  /* The single "อัตราค่าไฟหลัก" override edits the home tariff only; the public
+     DC share is still billed at the DC rate, exactly like the EV-vs-ICE page. */
+  const free = calcEvVsEv(a, b, { years: 10, electricityRate: 0 });
+  const kwhB = (15000 * b.efficiencyKwhPer100km) / 100;
+  assert.ok(Math.abs(free.ice.energyPerYear - ((kwhB * 0.15) / 0.92) * TARIFFS.publicDc) <= 1);
+  assert.ok(free.ev.energyPerYear < base.ev.energyPerYear);
+  assert.equal(free.electricityRate.overridden, true);
+  assert.equal(free.electricityRate.effective, 0);
+
+  const condo = calcEvVsEv(a, b, { lifestyle: 'condo-ac', years: 10 });
+  assert.equal(condo.tariffs.normal, TARIFFS.condoAc);
+  assert.equal(condo.electricityRate.effective, TARIFFS.condoAc);
+  assert.equal(condo.homeSetupCost, 0);
+  assert.ok(condo.ev.energyPerYear > base.ev.energyPerYear, 'condo AC power is dearer');
+
+  const typed = calcEvVsEv(a, b, { years: 10, electricityRate: 6.5 });
+  assert.equal(typed.electricityRate.effective, 6.5);
+  assert.equal(typed.electricityRate.overridden, true);
+});
+
+test('EV vs EV: a sub-฿15,000 gap is a tie and a wide gap names a winner', async () => {
+  const { bySlug } = await evEvFixture();
+  assert.equal(EV_EV_TIE_THRESHOLD, 15000);
+
+  const near = calcEvVsEv(bySlug('byd-dolphin'), bySlug('mg4-electric'), { years: 10 });
+  assert.ok(Math.abs(near.difference) < EV_EV_TIE_THRESHOLD, 'this pair really is close');
+  const nearVerdict = buildEvVsEvVerdict(near);
+  assert.equal(nearVerdict.recommendation, 'tie');
+  assert.equal(nearVerdict.label, 'สูสีมาก — เลือกจากระยะทางวิ่งจริงและศูนย์บริการ');
+  assert.equal(nearVerdict.tone, 'tie');
+  assert.equal(nearVerdict.reasons.length, 4);
+
+  const wide = calcEvVsEv(bySlug('neta-v-ii'), bySlug('tesla-model-y'), { years: 10 });
+  assert.ok(Math.abs(wide.difference) > EV_EV_TIE_THRESHOLD);
+  const wideVerdict = buildEvVsEvVerdict(wide);
+  assert.equal(wideVerdict.recommendation, wide.difference > 0 ? 'a' : 'b');
+  assert.match(wideVerdict.label, /^แนะนำ /);
+  assert.equal(wideVerdict.tone, wide.difference > 0 ? 'ev' : 'ice');
+  const prose = [
+    wideVerdict.label,
+    wideVerdict.title,
+    wideVerdict.summary,
+    ...wideVerdict.reasons,
+  ].join(' ');
+  assert.ok(!/ICE|น้ำมัน|ไฮบริด/.test(prose), 'an EV-vs-EV verdict never mentions fuel');
+});
+
+test('EV vs EV road trip: charging speed decides a long trip, distance decides the short one', async () => {
+  const { bySlug } = await evEvFixture();
+  const fast = bySlug('byd-sealion-7'); // 150 kW, 82.5 kWh
+  const slow = bySlug('wuling-cloud-ev'); // 50 kW, 50.6 kWh
+  const round = calcEvVsEvRoadTrip(slow, fast, { routeId: 'chiangmai', roundTrip: true });
+
+  assert.equal(round.mode, 'ev-ev');
+  assert.equal(round.distanceKm, 1400);
+  assert.equal(round.tripLabel, 'ไป-กลับ');
+  assert.ok(round.b.stops <= round.a.stops, 'the fast car needs no more stops');
+  assert.ok(round.b.chargeMinutes < round.a.chargeMinutes);
+  assert.equal(round.faster, 'b');
+  assert.equal(round.fasterBy, round.a.chargeMinutes - round.b.chargeMinutes);
+  assert.equal(round.a.homeRate, round.b.homeRate, 'both cars pay the same rate');
+  assert.equal(round.a.publicRate, round.b.publicRate);
+  assert.ok(round.cheaper === 'a' || round.cheaper === 'b');
+
+  const oneWay = calcEvVsEvRoadTrip(slow, fast, { routeId: 'chiangmai', roundTrip: false });
+  assert.equal(oneWay.distanceKm, 700);
+  assert.equal(oneWay.tripLabel, 'ขาเดียว');
+  assert.ok(oneWay.a.stops <= round.a.stops, 'half the distance needs fewer stops');
+
+  const custom = calcEvVsEvRoadTrip(slow, fast, {
+    routeId: 'chiangmai',
+    roundTrip: true,
+    customKm: 400,
+  });
+  assert.equal(custom.customKm, true);
+  assert.equal(custom.oneWayKm, 400);
+  assert.equal(custom.distanceKm, 800);
+
+  const short = calcEvVsEvRoadTrip(fast, slow, { routeId: 'huahin', roundTrip: true });
+  assert.equal(short.distanceKm, 400);
+  assertCleanNumbers(round);
+  assertCleanNumbers(custom);
+});
+
+test('closestOtherEv always pairs a different, real car', async () => {
+  const { data } = await evEvFixture();
+  assert.equal(closestOtherEv(data.evs, 'byd-dolphin').slug, 'mg4-electric');
+  assert.equal(closestOtherEv(data.evs, 'byd-dolphin').slug, 'mg4-electric', 'deterministic');
+
+  for (const ev of data.evs) {
+    const other = closestOtherEv(data.evs, ev.slug);
+    assert.ok(other, `${ev.slug} must have a partner`);
+    assert.notEqual(other.slug, ev.slug, `${ev.slug} must never be compared with itself`);
+    assert.ok(Number(other.price) > 0);
+  }
+  assert.equal(closestOtherEv([], 'byd-dolphin'), null);
+});
+
+test('verdictFor routes an EV-vs-EV result to its own verdict', async () => {
+  const { bySlug } = await evEvFixture();
+  const evEv = calcEvVsEv(bySlug('byd-dolphin'), bySlug('mg4-electric'), { years: 10 });
+  assert.equal(verdictFor(evEv).reasons.length, 4);
+  assert.ok(!/น้ำมัน/.test(verdictFor(evEv).label));
+
+  const evIce = calcEvVsIce({
+    ev: bySlug('byd-dolphin'),
+    ice: {
+      name: 'Test ICE',
+      price: 500000,
+      kmPerL: 20,
+      fuelType: 'Gasohol 91',
+      insuranceYear: 18000,
+      maintenanceYear: 12000,
+    },
+    years: 10,
+  });
+  assert.equal(verdictFor(evIce).reasons.length, 3);
+  assert.ok(verdictFor(evIce).threshold >= 15000);
+});
+
+test('EV vs EV: the result is JSON-safe and carries every key the renderer reads', async () => {
+  const { bySlug } = await evEvFixture();
+  for (const paymentMode of ['cash', 'loan']) {
+    for (const includeResale of [true, false]) {
+      const r = calcEvVsEv(bySlug('byd-dolphin'), bySlug('mg4-electric'), {
+        annualKm: 15000,
+        years: 10,
+        paymentMode,
+        includeResale,
+        freeEvIns1: true,
+        freeEv2Ins1: true,
+        freeWallbox: true,
+        evCashDiscount: 15000,
+        ev2CashDiscount: 5000,
+      });
+      assertCleanNumbers(r);
+      const json = JSON.stringify(r);
+      assert.ok(!/\bNaN\b/.test(json));
+      assert.ok(!/undefined/.test(json));
+      for (const key of [
+        'mode',
+        'ev',
+        'ev1',
+        'ev2',
+        'ice',
+        'grossTco',
+        'netTco',
+        'resale',
+        'promos',
+        'finance',
+        'loan',
+        'yearly',
+        'breakEven',
+        'difference',
+        'cheaper',
+        'monthlyTotalEv',
+        'monthlyTotalIce',
+        'netCostEv',
+        'netCostIce',
+        'electricityRate',
+        'tariffs',
+        'lifestyle',
+        'homeSetupCost',
+      ]) {
+        assert.ok(key in r, `missing ${key}`);
+      }
+      assert.equal(r.yearly.length, 11);
+      assert.equal(r.ev.cumulative.length, 11);
+      assert.equal(r.ice.cumulative.length, 11);
+    }
+  }
 });

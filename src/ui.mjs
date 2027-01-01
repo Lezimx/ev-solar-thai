@@ -12,7 +12,12 @@ import {
   LIFESTYLES,
   DEFAULT_LIFESTYLE_KEY,
   lifestyleFor,
-  hevSuggestion,
+  lifestyleStandardRate,
+  resalePctAt,
+  pairRelevance,
+  isSameBudgetPair,
+  hevSwitchSuggestion,
+  closestOtherEv,
 } from './calc.mjs';
 import {
   esc,
@@ -92,13 +97,21 @@ export const EDITORIAL_IMAGES = Object.freeze({
     alt: 'รถ EV สีขาวกับรถไฮบริดสีเงินวิ่งคู่กันบนถนนภูเขาที่มีป่าไม้สองข้างทาง',
   }),
   evInsurance: Object.freeze({
-    file: 'hero-used-ev.jpg',
-    alt: 'ประกันภัยรถ EV ในไทย เช็กทุนประกัน เงื่อนไขแบตเตอรี่ และเบี้ยต่ออายุ',
+    file: 'hero-compare-road.jpg',
+    alt: 'รถ EV สีขาวกับรถไฮบริดสีเงินวิ่งคู่กันบนถนนภูเขา — เบี้ยประกัน EV ในไทยคิดจากราคารถและเงื่อนไขแบตเตอรี่',
   }),
 });
 
 /** Intrinsic size of every editorial JPG — declared so the hero never shifts. */
 export const EDITORIAL_SIZE = Object.freeze({ width: 1344, height: 756 });
+
+/**
+ * Cache-busting token on `/assets/style.css` and `/assets/app.js`.
+ * A returning browser or a CDN edge that cached the pre-6.0 stylesheet is the
+ * only historic cause of "the fix is not there" bug reports, so every deploy
+ * bumps one string here instead of asking readers to hard-reload.
+ */
+export const ASSET_VERSION = '6.2';
 
 const FAVICON =
   "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'><rect x='2' y='2' width='60' height='60' rx='16' fill='%230B4F4A'/><circle cx='43' cy='20' r='11' fill='%23F59E0B' fill-opacity='0.2'/><circle cx='43' cy='20' r='5.8' fill='%23FBBF24'/><path d='M12 45.5C18.5 38.8 29.5 35.8 42.5 36.6C47.8 36.9 51.8 38.2 54 39.6' stroke='%232DD4BF' stroke-width='3' stroke-linecap='round'/><path d='M33.2 12.5L16.8 34.4H28.4L25.2 51.5L43.6 28.4H31.8L33.2 12.5Z' fill='white'/></svg>";
@@ -293,7 +306,7 @@ ${image ? `<meta property="og:image:width" content="${EDITORIAL_SIZE.width}">\n<
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="${FONT_LINK}" rel="stylesheet">
-<link rel="stylesheet" href="${link('/assets/style.css')}">
+<link rel="stylesheet" href="${link('/assets/style.css')}?v=${ASSET_VERSION}">
 ${scripts}
 ${jsonld}
 ${analyticsTags ? `${analyticsTags}\n` : ''}${adsenseTag ? `${adsenseTag}\n` : ''}</head>
@@ -349,7 +362,7 @@ ${body}
   </div>
 </footer>
 <div class="toast" role="status" aria-live="polite"></div>
-<script type="module" src="${link('/assets/app.js')}"></script>
+<script type="module" src="${link('/assets/app.js')}?v=${ASSET_VERSION}"></script>
 </body>
 </html>
 `;
@@ -438,15 +451,27 @@ ${body}
     ).join('\n          ');
   }
 
-  function overrideField(id, key, label, placeholder, hint, { step = 'any', max = '' } = {}) {
-    return `<div class="field">
-              <label class="label" for="${id}">${esc(label)}</label>
-              <input type="number" id="${id}" data-override="${key}" inputmode="decimal" min="0"${max ? ` max="${max}"` : ''} step="${step}" placeholder="${esc(placeholder)}">
-              <span class="field-hint">${esc(hint)}</span>
+  /**
+   * One dealer-quote override. The label and the standard-value hint carry
+   * `data-override-*` hooks so app.js can rewrite them the moment the buyer
+   * switches car — a stale "ราคา Toyota Yaris Ativ" under a BYD Atto 3 is a
+   * trust bug, not a cosmetic one.
+   */
+  function overrideField({ id, key, label, defaultValue, hint, step = 'any', max = '', fieldAttrs = '' }) {
+    const value = String(defaultValue);
+    return `<div class="field"${fieldAttrs}>
+              <label class="label" for="${id}" data-override-label="${key}">${esc(label)}</label>
+              <input type="number" id="${id}" data-override="${key}" data-default-value="${esc(value)}" inputmode="decimal" min="0"${max ? ` max="${max}"` : ''} step="${step}" placeholder="${esc(value)}" aria-describedby="${id}-hint">
+              <span class="field-hint" id="${id}-hint" data-override-hint="${key}">${esc(hint)}</span>
             </div>`;
   }
 
-  function advancedPanel({ ev, ice, setupDefault, fuelPrice }) {
+  function advancedPanel({ ev, ice, setupDefault, fuelPrice, evEvAvailable = false }) {
+    // Each car's own brand-tier 5-year ratio is the default, so a Toyota Hilux
+    // never silently inherits a NETA's depreciation.
+    const evResaleDefault = Math.round(Number(ev.resale5Yr ?? RESALE.evPctAt5Yr / 100) * 100);
+    const iceResaleDefault = Math.round(Number(ice.resale5Yr ?? RESALE.icePctAt5Yr / 100) * 100);
+    const standardRate = lifestyleStandardRate(lifestyleFor(DEFAULT_LIFESTYLE_KEY)).value;
     return `<details class="advanced-panel" data-advanced>
           <summary>
             <span class="advanced-title">ปรับตัวเลขจากใบเสนอราคา</span>
@@ -454,43 +479,106 @@ ${body}
           </summary>
           <div class="advanced-body">
             <div class="field-grid">
-              ${overrideField('ov-ev-price', 'evPrice', 'ราคา EV หลังหักส่วนลด', String(ev.price), `ค่ามาตรฐาน ${THB(ev.price)} บาท`, { step: '1000' })}
-              ${overrideField('ov-ice-price', 'icePrice', `ราคา ${ice.name}`, String(ice.price), `ค่ามาตรฐาน ${THB(ice.price)} บาท`, { step: '1000' })}
-              ${overrideField('ov-ev-insurance', 'evInsurance', 'ประกัน EV / ปี', String(ev.insuranceYear), `ค่ามาตรฐาน ${THB(ev.insuranceYear)} บาท`, { step: '500' })}
-              ${overrideField('ov-ice-insurance', 'iceInsurance', `ประกัน ${ice.name} / ปี`, String(ice.insuranceYear), `ค่ามาตรฐาน ${THB(ice.insuranceYear)} บาท`, { step: '500' })}
-              ${overrideField('ov-fuel-price', 'fuelPrice', 'ราคาน้ำมัน (บาท/ลิตร)', formatNumber(fuelPrice, 2), `ค่ามาตรฐาน ${formatNumber(fuelPrice, 2)} บาท`, { step: '0.05' })}
-              ${overrideField('ov-setup', 'homeSetupCost', 'ค่า wallbox / TOU ที่บ้าน', String(setupDefault), `ค่ามาตรฐาน ${THB(setupDefault)} บาท (คอนโด = 0)`, { step: '500' })}
-              ${overrideField('ov-ev-resale', 'evResale', 'มูลค่าขายต่อ EV ปีที่ 5 (%)', String(RESALE.evPctAt5Yr), `ค่ามาตรฐาน ${RESALE.evPctAt5Yr}% ของราคาป้าย`, { step: '1', max: '100' })}
-              ${overrideField('ov-ice-resale', 'iceResale', `มูลค่าขายต่อ ${ice.name} ปีที่ 5 (%)`, String(RESALE.icePctAt5Yr), `ค่ามาตรฐาน ${RESALE.icePctAt5Yr}% ของราคาป้าย`, { step: '1', max: '100' })}
+              ${overrideField({ id: 'ov-electricity', key: 'electricityRate', label: 'อัตราค่าไฟหลัก (บาท/หน่วย)', defaultValue: formatNumber(standardRate, 2), hint: `ค่ามาตรฐาน ฿${formatNumber(standardRate, 2)}/หน่วย`, step: '0.01', max: '10' })}
+              ${overrideField({ id: 'ov-ev-price', key: 'evPrice', label: `ราคา ${ev.name} (บาท)`, defaultValue: ev.price, hint: `ค่ามาตรฐาน ${THB(ev.price)} บาท`, step: '1000' })}
+              ${overrideField({ id: 'ov-ev-discount', key: 'evCashDiscount', label: `ส่วนลดเงินสด ${ev.name} (บาท)`, defaultValue: 0, hint: 'หักจากราคาก่อนคิดดาวน์ ค่างวด และ TCO', step: '1000' })}
+              ${overrideField({ id: 'ov-ice-price', key: 'icePrice', label: `ราคา ${ice.name} (บาท)`, defaultValue: ice.price, hint: `ค่ามาตรฐาน ${THB(ice.price)} บาท`, step: '1000' })}
+              ${overrideField({ id: 'ov-ice-discount', key: 'iceCashDiscount', label: `ส่วนลดเงินสด ${ice.name} (บาท)`, defaultValue: 0, hint: 'หักจากราคาก่อนคิดดาวน์ ค่างวด และ TCO', step: '1000' })}
+              ${overrideField({ id: 'ov-ev-insurance', key: 'evInsurance', label: `ประกัน ${ev.name} / ปี`, defaultValue: ev.insuranceYear, hint: `ค่ามาตรฐาน ${THB(ev.insuranceYear)} บาท`, step: '500' })}
+              ${overrideField({ id: 'ov-ice-insurance', key: 'iceInsurance', label: `ประกัน ${ice.name} / ปี`, defaultValue: ice.insuranceYear, hint: `ค่ามาตรฐาน ${THB(ice.insuranceYear)} บาท`, step: '500' })}
+              ${overrideField({ id: 'ov-fuel-price', key: 'fuelPrice', label: 'ราคาน้ำมัน (บาท/ลิตร)', defaultValue: formatNumber(fuelPrice, 2), hint: `ค่ามาตรฐาน ${formatNumber(fuelPrice, 2)} บาท`, step: '0.05', fieldAttrs: evEvAvailable ? ' data-fuel-field' : '' })}
+              ${overrideField({ id: 'ov-setup', key: 'homeSetupCost', label: 'ค่า wallbox / TOU ที่บ้าน', defaultValue: setupDefault, hint: `ค่ามาตรฐาน ${THB(setupDefault)} บาท (คอนโด = 0)`, step: '500' })}
+              ${overrideField({ id: 'ov-ev-resale', key: 'evResale', label: `มูลค่าขายต่อ ${ev.name} ปีที่ 5 (%)`, defaultValue: evResaleDefault, hint: `ค่ามาตรฐาน ${evResaleDefault}% ของราคาป้าย (ตามแบรนด์)`, step: '1', max: '100' })}
+              ${overrideField({ id: 'ov-ice-resale', key: 'iceResale', label: `มูลค่าขายต่อ ${ice.name} ปีที่ 5 (%)`, defaultValue: iceResaleDefault, hint: `ค่ามาตรฐาน ${iceResaleDefault}% ของราคาป้าย (ตามแบรนด์)`, step: '1', max: '100' })}
             </div>
-            <p class="field-hint">ช่องที่เว้นว่างจะใช้ค่ามาตรฐาน · กรอกแล้วผลลัพธ์ กราฟ และลิงก์ที่แชร์จะเปลี่ยนตามทันที</p>
+            <p class="field-hint" data-override-note>ช่องที่เว้นว่างจะใช้ค่ามาตรฐาน · กรอกแล้วผลลัพธ์ กราฟ และลิงก์ที่แชร์จะเปลี่ยนตามทันที</p>
             <button class="btn btn-ghost btn-sm" type="button" data-reset-overrides>ล้างค่าที่กรอก</button>
           </div>
         </details>`;
   }
 
+  /**
+   * Thai showroom promos: the switches a real quotation sheet actually offers.
+   * All off by default, and each one names the money it removes so the buyer
+   * never has to trust an invisible toggle.
+   *
+   * `EV ชน EV` adds a second first-year insurance switch — two cars, two
+   * premiums — and rewrites the first switch to name the car it covers.
+   */
+  function promoPanel({ ev, secondEv, evEvAvailable = false }) {
+    return `<div class="field">
+        <span class="label">โปรจากโชว์รูม</span>
+        <div class="promo-grid">
+          <label class="switch" for="free-ev-ins1">
+            <input type="checkbox" id="free-ev-ins1" name="free-ev-ins1">
+            <span class="switch-body"><strong data-label-ev-ice="ฟรีประกันชั้น 1 ปีแรก (EV)" data-label-ev-ev="ฟรีประกันปีแรก (คันที่ 1)">ฟรีประกันชั้น 1 ปีแรก (EV)</strong><em data-promo-note="ev1">หักเบี้ยปีแรกออกจากต้นทุนสะสม — ประมาณ ${THB(ev.insuranceYear)}</em></span>
+          </label>
+          ${
+            evEvAvailable
+              ? `<label class="switch" for="free-ev2-ins1" data-promo-ev2 hidden>
+            <input type="checkbox" id="free-ev2-ins1" name="free-ev2-ins1">
+            <span class="switch-body"><strong>ฟรีประกันปีแรก (คันที่ 2)</strong><em data-promo-note="ev2">หักเบี้ยปีแรกของ EV คันที่ 2 — ประมาณ ${THB(secondEv.insuranceYear)}</em></span>
+          </label>`
+              : ''
+          }
+          <label class="switch" for="free-wallbox">
+            <input type="checkbox" id="free-wallbox" name="free-wallbox">
+            <span class="switch-body"><strong>ฟรี Wallbox + ติดตั้ง</strong><em>ตัดค่าติดตั้งที่บ้านเป็น 0 บาท — ประมาณ ${THB(lifestyleFor(DEFAULT_LIFESTYLE_KEY).homeSetupCost)}</em></span>
+          </label>
+        </div>
+      </div>`;
+  }
+
+  /**
+   * Calculator mode switcher: two radios in one segmented control.
+   *
+   * Only `/` renders it — a `/compare/<ev>-vs-<ice>/` page compares one named EV
+   * against one named ICE, so a mode switch there would be a dead control.
+   */
+  function modeSwitcher(active = 'ev-ice') {
+    const button = (mode, label) =>
+      `<button type="button" class="mode-btn${mode === active ? ' is-active' : ''}" role="radio" aria-checked="${mode === active ? 'true' : 'false'}" data-compare-mode="${mode}">${esc(label)}</button>`;
+    return `<div class="mode-switcher" role="radiogroup" aria-label="โหมดการเปรียบเทียบ" data-compare-switcher>
+        ${button('ev-ice', 'EV vs น้ำมัน / ไฮบริด')}
+        ${button('ev-ev', 'EV ชน EV')}
+      </div>`;
+  }
+
   function tcoForm({ fixed, ev, ice, years = 10, kmValue = 15000 }) {
     const fuelPrice = FUEL_PRICES[ice.fuelType] ?? FUEL_PRICES['Gasohol 91'];
     const setupDefault = lifestyleFor(DEFAULT_LIFESTYLE_KEY).homeSetupCost;
+    /* `EV ชน EV` is only offered where the buyer can pick both cars, so the 506
+       pre-rendered comparison pages keep a single, clean EV-vs-ICE form. */
+    const evEvAvailable = !fixed;
+    const secondEv = closestOtherEv(EVS, ev.slug) || EVS[1] || ev;
     const picker = fixed
       ? `<div class="picked-pair">
         <div class="picked"><span class="picked-label">รถ EV</span><strong>${esc(ev.name)}</strong><span>${THB(ev.price)} · ${formatNumber(ev.batteryKwh, 1)} kWh</span></div>
         <div class="picked"><span class="picked-label">รถน้ำมัน / ไฮบริด</span><strong>${esc(ice.name)}</strong><span>${THB(ice.price)} · ${formatNumber(ice.kmPerL, 1)} กม./ลิตร</span></div>
       </div>`
-      : `<div class="field">
-        <label class="label" for="ev-select">รถ EV ที่สนใจ</label>
+      : `<div class="field" data-ev1-field>
+        <label class="label" for="ev-select" data-label-ev-ice="รถ EV ที่สนใจ" data-label-ev-ev="รถ EV คันที่ 1">รถ EV ที่สนใจ</label>
         <select id="ev-select" name="ev">
           ${selectOptions(EVS, ev.slug, (v) => `${v.name} — ${THB(v.price)}`)}
         </select>
       </div>
-      <div class="field">
+      <div class="field" data-ice-field>
         <label class="label" for="ice-select">รถน้ำมัน / ไฮบริด ที่เทียบ</label>
         <select id="ice-select" name="ice">
           ${selectOptions(ICES, ice.slug, (v) => `${v.name} — ${THB(v.price)}`)}
         </select>
+      </div>
+      <div class="field" data-ev2-field hidden>
+        <label class="label" for="ev2-select">รถ EV คันที่ 2</label>
+        <select id="ev2-select" name="ev2">
+          ${selectOptions(EVS, secondEv.slug, (v) => `${v.name} — ${THB(v.price)}`)}
+        </select>
+        <span class="field-hint">ต้องเป็นคนละรุ่นกับคันที่ 1 — ถ้าเลือกซ้ำระบบจะสลับให้อัตโนมัติ</span>
       </div>`;
 
-    const hev = hevSuggestion(ICES, ice);
+    // The chip follows the EV's price tag, not the ICE's, so an ฿899,900 EV is
+    // never offered a ฿599,900 hybrid. app.js re-runs the same helper live.
+    const hev = hevSwitchSuggestion(ICES, { ev, ice });
     const hevArrow = '<span class="hev-arrow" aria-hidden="true">→</span>';
     const hevSwitch = hev
       ? fixed
@@ -499,6 +587,7 @@ ${body}
       : '';
 
     return `<form class="stack tco-form" data-tco-form>
+      ${evEvAvailable ? modeSwitcher('ev-ice') : ''}
       ${picker}
       ${hevSwitch}
       <div class="field">
@@ -525,8 +614,9 @@ ${body}
       </div>
       <div class="loan-fields" data-loan-fields hidden>
         <div class="field">
-          <label class="label" for="down-payment-pct">เงินดาวน์ <output id="down-payment-out" for="down-payment-pct">${FINANCE.downPaymentPct}%</output></label>
-          <input type="range" id="down-payment-pct" min="0" max="40" step="5" value="${FINANCE.downPaymentPct}" data-suffix="%">
+          <label class="label" for="down-payment-pct">เงินดาวน์ <output id="down-payment-out" for="down-payment-pct">${FINANCE.downPaymentPct}% (EV ${THB((ev.price * FINANCE.downPaymentPct) / 100)} · น้ำมัน ${THB((ice.price * FINANCE.downPaymentPct) / 100)})</output></label>
+          <input type="range" id="down-payment-pct" min="0" max="40" step="5" value="${FINANCE.downPaymentPct}" data-suffix="%" aria-describedby="down-payment-baht">
+          <span class="field-hint" id="down-payment-baht" data-down-baht>เงินดาวน์เป็นบาท: EV ${THB((ev.price * FINANCE.downPaymentPct) / 100)} · ${esc(ice.name)} ${THB((ice.price * FINANCE.downPaymentPct) / 100)}</span>
         </div>
         <div class="field">
           <label class="label" for="loan-years">ระยะเวลาผ่อน</label>
@@ -535,19 +625,32 @@ ${body}
               .map((y) => `<option value="${y}"${y === FINANCE.loanYears ? ' selected' : ''}>${y} ปี (${y * 12} งวด)</option>`)
               .join('\n            ')}
           </select>
-          <span class="field-hint">ดอกเบี้ยแบบ flat rate: EV ${formatNumber(FINANCE.evInterestRate, 2)}% · น้ำมัน ${formatNumber(FINANCE.iceInterestRate, 2)}% ต่อปี</span>
+        </div>
+        <div class="rate-grid">
+          <div class="field">
+            <label class="label" for="ev-loan-rate" data-label-ev-ice="ดอกเบี้ย EV (% ต่อปี)" data-label-ev-ev="ดอกเบี้ย EV คันที่ 1 (%)">ดอกเบี้ย EV (% ต่อปี)</label>
+            <input type="number" id="ev-loan-rate" name="ev-loan-rate" inputmode="decimal" min="0" max="10" step="0.01" value="${formatNumber(FINANCE.evInterestRate, 2)}" aria-describedby="ev-loan-rate-hint">
+            <span class="field-hint" id="ev-loan-rate-hint" data-label-ev-ice="flat rate ต่อปี · ใส่ 0 ได้ถ้าเจอแคมเปญดอกเบี้ย 0%" data-label-ev-ev="flat rate ต่อปี ของ EV คันที่ 1 · ใส่ 0 ได้ถ้าเจอแคมเปญดอกเบี้ย 0%">flat rate ต่อปี · ใส่ 0 ได้ถ้าเจอแคมเปญดอกเบี้ย 0%</span>
+          </div>
+          <div class="field">
+            <label class="label" for="ice-loan-rate" data-label-ev-ice="ดอกเบี้ยรถน้ำมัน / ไฮบริด (% ต่อปี)" data-label-ev-ev="ดอกเบี้ย EV คันที่ 2 (%)">ดอกเบี้ยรถน้ำมัน / ไฮบริด (% ต่อปี)</label>
+            <input type="number" id="ice-loan-rate" name="ice-loan-rate" inputmode="decimal" min="0" max="10" step="0.01" value="${formatNumber(FINANCE.iceInterestRate, 2)}" aria-describedby="ice-loan-rate-hint">
+            <span class="field-hint" id="ice-loan-rate-hint" data-label-ev-ice="flat rate ต่อปี ตามที่ไฟแนนซ์ไทยเสนอ" data-label-ev-ev="flat rate ต่อปี ของ EV คันที่ 2 · ปกติไฟแนนซ์ EV อยู่ที่ 2.49%">flat rate ต่อปี ตามที่ไฟแนนซ์ไทยเสนอ</span>
+          </div>
         </div>
       </div>
+      ${promoPanel({ ev, secondEv, evEvAvailable })}
       <div class="field">
         <label class="switch" for="include-resale">
           <input type="checkbox" id="include-resale" name="include-resale" checked>
-          <span class="switch-body"><strong>หักมูลค่าขายต่อ (ค่าเสื่อม) ด้วย</strong><em>EV มือสองราคาตกเร็วกว่า — ปิดสวิตช์เพื่อดูต้นทุนรวมแบบไม่ขายต่อ</em></span>
+          <span class="switch-body"><strong>หักมูลค่าขายต่อ (ค่าเสื่อม) ด้วย</strong><em data-resale-note>EV ขายต่อ ${formatNumber(resalePctAt(ev, 5), 0)}% · น้ำมัน ${formatNumber(resalePctAt(ice, 5, RESALE.icePctAt5Yr), 0)}% ที่ปีที่ 5 (ตามแบรนด์)</em></span>
         </label>
       </div>
-      ${advancedPanel({ ev, ice, setupDefault, fuelPrice })}
+      ${advancedPanel({ ev, ice, setupDefault, fuelPrice, evEvAvailable })}
       <div class="btn-row">
         <button class="btn btn-primary" type="button" data-share>คัดลอกลิงก์ผลคำนวณ</button>
         <button class="btn btn-ghost" type="button" data-share-line>คัดลอกสรุปส่ง LINE</button>
+        <button class="btn btn-ghost" type="button" data-save-card id="btn-save-card">บันทึกภาพสรุป (PNG)</button>
         <button class="btn btn-ghost" type="button" data-print>พิมพ์ / บันทึก PDF</button>
       </div>
       <p class="inline-note" data-share-line-note role="status" aria-live="polite" hidden></p>
@@ -563,13 +666,15 @@ ${body}
       </div>`;
   }
 
-  function tcoChartCard() {
+  function tcoChartCard(result) {
+    const evName = result?.ev?.name || 'รถ EV';
+    const secondName = result?.ice?.name || 'รถน้ำมัน';
     return `<div class="chart-card">
         <div class="chart-head">
           <h3>ต้นทุนสะสมก่อนหักมูลค่าขายต่อ</h3>
           <div class="chart-legend">
-            <span class="legend-item"><span class="legend-dot ev"></span>รถ EV</span>
-            <span class="legend-item"><span class="legend-dot ice"></span>รถน้ำมัน</span>
+            <span class="legend-item"><span class="legend-dot ev"></span><span data-legend-a>${esc(evName)}</span></span>
+            <span class="legend-item"><span class="legend-dot ice"></span><span data-legend-b>${esc(secondName)}</span></span>
           </div>
         </div>
         <div id="tco-chart"></div>
@@ -629,8 +734,15 @@ ${body}
   function compareCard(ev, ice) {
     const result = calcEvVsIce({ ev, ice, annualKm: 15000, years: 10 });
     const tone = toneFor(result);
+    const gap = Math.abs(Number(ev.price) - Number(ice.price));
+    const relevance = pairRelevance(ev, ice);
     return `<a class="compare-card" href="${link(`/compare/${ev.slug}-vs-${ice.slug}/`)}"
-      data-search="${esc([ev.name, ice.name, ev.brand, ice.brand, ev.segment, ice.segment, ev.slug, ice.slug].join(' ').toLowerCase())}">
+      data-search="${esc([ev.name, ice.name, ev.brand, ice.brand, ev.segment, ice.segment, ev.slug, ice.slug].join(' ').toLowerCase())}"
+      data-ev-brand="${esc(ev.brand)}"
+      data-ice-brand="${esc(ice.brand)}"
+      data-price-gap="${gap}"
+      data-relevance="${relevance}"
+      data-same-budget="${isSameBudgetPair(ev, ice) ? '1' : '0'}">
       <span class="compare-vs">${esc(ev.name)} <em>vs</em> ${esc(ice.name)}</span>
       <span class="compare-meta"><span class="pill ${tone}">${esc(breakEvenPill(result))}</span><span>${esc(ev.segment)}</span></span>
       <span class="compare-price">EV ${THB(ev.price)} · น้ำมัน ${THB(ice.price)}</span>

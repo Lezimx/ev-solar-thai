@@ -8,8 +8,8 @@
  *   /ev-charging-tou/                     charging cost calculator
  *   /used-ev/                             used EV & battery SoH calculator
  *   /solar-roi/                           solar + EV ROI calculator
- *   /compare/                             filterable directory (300 pairs)
- *   /compare/<ev>-vs-<ice>/               300 pre-rendered SEO pages
+ *   /compare/                             filterable directory (22 EV × 23 ICE = 506 pairs)
+ *   /compare/<ev>-vs-<ice>/               506 pre-rendered SEO pages (indexable subset in sitemap)
  *   /guides/ + 5 guides                    Thai long-form buyer guides
  *   /sitemap.xml, /robots.txt, /assets/* (incl. assets/images/*.jpg heroes)
  */

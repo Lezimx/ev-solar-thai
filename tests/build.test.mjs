@@ -5,9 +5,21 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { calcEvVsIce, calculateDcNetworks, formatNumber, FUEL_PRICES, isIndexablePair } from '../src/calc.mjs';
+import { calcEvVsIce, calcEvVsEv, closestOtherEv, calculateDcNetworks, formatNumber, FUEL_PRICES, isIndexablePair, describeSaving, pairRelevance, THAI_ROAD_TRIPS } from '../src/calc.mjs';
 import { createUi } from '../src/ui.mjs';
-import { cashflowBar, compareSummary, roadTripInner, lineSummary } from '../src/view.mjs';
+import {
+  assumptionsInner,
+  cashflowBar,
+  compareSummary,
+  roadTripInner,
+  roadTripEvVsEvInner,
+  rangeCard,
+  verdictInner,
+  mobileVerdictInner,
+  lineSummary,
+  breakEvenText,
+  tcoTable,
+} from '../src/view.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIST = join(ROOT, 'dist');
@@ -16,7 +28,7 @@ const BASE = String(monetization.basePath || '').replace(/\/+$/, '');
 const RAW_SITE = String(monetization.siteUrl || 'https://evsolarthai.com').replace(/\/+$/, '');
 const SITE = BASE && !RAW_SITE.endsWith(BASE) ? `${RAW_SITE}${BASE}` : RAW_SITE;
 const EXPECTED_EVS = 22;
-const EXPECTED_ICES = 17;
+const EXPECTED_ICES = 23;
 const EXPECTED_PAIRS = EXPECTED_EVS * EXPECTED_ICES;
 const GUIDE_SLUGS = [
   'tou-meter-guide',
@@ -105,9 +117,9 @@ test('build exits 0 and reports every page', () => {
   );
 });
 
-test('dist contains all pages: 9 hubs + 5 guides + 374 comparisons', () => {
+test('dist contains all pages: 9 hubs + 5 guides + 506 comparisons', () => {
   assert.equal(pages.size, EXPECTED_PAGES);
-  assert.equal(EXPECTED_PAGES, 388);
+  assert.equal(EXPECTED_PAGES, 520);
   assert.ok(pages.has('index.html'));
   assert.ok(pages.has('dc-charge/index.html'));
   assert.ok(pages.has('ev-charging-tou/index.html'));
@@ -118,7 +130,7 @@ test('dist contains all pages: 9 hubs + 5 guides + 374 comparisons', () => {
   assert.ok(pages.has('compare/index.html'));
   assert.ok(pages.has('guides/index.html'));
   assert.equal(comparePages().length, EXPECTED_PAIRS);
-  assert.equal(EXPECTED_PAIRS, 374);
+  assert.equal(EXPECTED_PAIRS, 506);
 });
 
 test('every EV x ICE combination has exactly one page', () => {
@@ -288,15 +300,49 @@ test('embedded vehicle data is valid JSON with 22 EVs and 17 ICEs', () => {
 /* pre-rendered content / calculators                                 */
 /* ------------------------------------------------------------------ */
 
-test('comparison pages pre-render the 40 km/day and 80 km/day summary table', () => {
+test('comparison pages pre-render the 15,000 and 30,000 km/yr summary table', () => {
   const sample = pages.get('compare/neta-v-ii-vs-mitsubishi-xpander/index.html');
-  assert.ok(sample.includes('40 กม./วัน'));
-  assert.ok(sample.includes('80 กม./วัน'));
-  assert.ok(sample.includes('29,200 กม.'));
-  assert.ok(sample.includes('14,600 กม.'));
+  assert.ok(sample.includes('15,000 กม./ปี (~41 กม./วัน)'));
+  assert.ok(sample.includes('30,000 กม./ปี (~82 กม./วัน)'));
+  assert.ok(sample.includes('>15,000 กม.</td>'), 'column 1 distance cell');
+  assert.ok(sample.includes('>30,000 กม.</td>'), 'column 2 distance cell');
+  assert.ok(!sample.includes('40 กม./วัน'), 'the old 40 km/day column must be gone');
+  assert.ok(!sample.includes('14,600'), 'the old 14,600 km baseline must be gone');
+  assert.ok(!sample.includes('>29,200 กม.</td>'), 'the old 80 km/day column must be gone');
   assert.match(sample, /สรุปผลสำเร็จรูป: NETA V-II vs Mitsubishi Xpander/);
   assert.match(sample, /data-ev-slug="neta-v-ii"/);
   assert.match(sample, /data-ice-slug="mitsubishi-xpander"/);
+});
+
+test('the /compare/<slug>/ hero badge and the first table column share one 15,000 km/yr run', () => {
+  const ev = vehicleData.evs.find((v) => v.slug === 'byd-dolphin');
+  const ice = vehicleData.ices.find((v) => v.slug === 'toyota-yaris-ativ');
+  const html = pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ/index.html');
+  const base = calcEvVsIce({ ev, ice, annualKm: 15000, years: 10 });
+  const heavy = calcEvVsIce({ ev, ice, annualKm: 30000, years: 10 });
+  const baht = (value) => `฿${formatNumber(value)}`;
+
+  /* Hero badge numbers come from the same 15,000 km/yr run. */
+  assert.ok(
+    html.includes(`${describeSaving(base.difference)} ใน 10 ปี`),
+    'hero badge must use the 15,000 km/yr net gap',
+  );
+  assert.ok(html.includes(`จุดคุ้มทุน ${breakEvenText(base)}`), 'hero payback pill');
+
+  /* Column 1 = 15,000 km/yr, column 2 = 30,000 km/yr — identically. */
+  const netRow = html.match(
+    /<th scope="row" class="row-label">ต้นทุนสุทธิหลังหักขายต่อ — EV<\/th><td>([^<]+)<\/td><td>([^<]+)<\/td>/,
+  );
+  assert.ok(netRow, 'the static table needs the EV net-cost row');
+  assert.equal(netRow[1], baht(base.netCostEv), 'column 1 must equal the 15,000 km/yr result');
+  assert.equal(netRow[2], baht(heavy.netCostEv), 'column 2 must equal the 30,000 km/yr result');
+
+  const iceRow = html.match(
+    /<th scope="row" class="row-label">ต้นทุนสุทธิหลังหักขายต่อ — ICE<\/th><td>([^<]+)<\/td><td>([^<]+)<\/td>/,
+  );
+  assert.ok(iceRow, 'the static table needs the ICE net-cost row');
+  assert.equal(iceRow[1], baht(base.netCostIce));
+  assert.equal(iceRow[2], baht(heavy.netCostIce));
 });
 
 test('the static summary now shows gross TCO, resale and net cost', () => {
@@ -343,7 +389,7 @@ test('tool pages ship the interactive calculator hooks', () => {
   }
 });
 
-test('compare directory lists all 374 pairs and exposes filter controls', () => {
+test('compare directory lists all 506 pairs and exposes filter controls', () => {
   const html = pages.get('compare/index.html');
   const links = [
     ...html.matchAll(
@@ -369,7 +415,14 @@ test('every calculator offers cash and loan modes with down payment and term', (
     assert.ok(html.includes('ซื้อผ่อน'));
     assert.match(html, /id="down-payment-pct"/);
     assert.match(html, /id="loan-years"/);
-    assert.ok(html.includes('ดอกเบี้ยแบบ flat rate'));
+    /* v6.0 Phase 2: editable flat rates for each side, 0% supported. */
+    assert.match(html, /id="ev-loan-rate"[^>]*min="0"[^>]*max="10"[^>]*step="0.01"[^>]*value="2.49"/);
+    assert.match(html, /id="ice-loan-rate"[^>]*min="0"[^>]*max="10"[^>]*step="0.01"[^>]*value="2.79"/);
+    assert.ok(html.includes('ดอกเบี้ย EV (% ต่อปี)'));
+    assert.ok(html.includes('ดอกเบี้ยรถน้ำมัน / ไฮบริด (% ต่อปี)'));
+    assert.ok(html.includes('ดอกเบี้ย 0%'), 'a 0% campaign must be advertised');
+    /* Live baht down-payment preview next to the % control. */
+    assert.match(html, /id="down-payment-baht"[^>]*data-down-baht>เงินดาวน์เป็นบาท: EV ฿/);
     assert.ok(html.includes('data-loan-fields'));
   }
 });
@@ -384,12 +437,16 @@ test('charging lifestyle presets replace the generic mix labels', () => {
   for (const label of [
     'บ้านเดี่ยว/ทาวน์โฮม (ชาร์จ TOU กลางคืน)',
     'บ้าน (มิเตอร์ปกติ)',
+    'คอนโด / หอพัก (ชาร์จ AC ส่วนกลาง)',
     'คอนโด / ชาร์จตู้สาธารณะเป็นหลัก',
   ]) {
     assert.ok(home.includes(label), `missing lifestyle option: ${label}`);
   }
   assert.ok(!home.includes('ผสม (แนะนำ)'), 'generic mix label must be gone');
   assert.ok(home.includes('25,000') && home.includes('15,000'), 'setup costs must be visible');
+  /* Four presets, and the hero says so. */
+  assert.ok(home.includes('4 รูปแบบที่ชาร์จ'), 'hero pill must say 4 รูปแบบที่ชาร์จ');
+  assert.equal((home.match(/name="lifestyle" value="/g) || []).length, 4);
 });
 
 /* ------------------------------------------------------------------ */
@@ -407,16 +464,27 @@ test('dealer-quote overrides live in a <details> panel closed by default', () =>
     for (const key of [
       'evPrice',
       'icePrice',
+      'evCashDiscount',
+      'iceCashDiscount',
       'evInsurance',
       'iceInsurance',
       'fuelPrice',
       'homeSetupCost',
+      'electricityRate',
       'evResale',
       'iceResale',
     ]) {
       assert.ok(overrides.includes(key), `${path} missing override ${key}`);
     }
     assert.ok(html.includes('data-reset-overrides'));
+    /* Phase 2 electricity override names the active preset's standard rate. */
+    assert.ok(
+      html.includes('ค่ามาตรฐาน ฿2.64/หน่วย'),
+      `${path} must quote the TOU standard rate in the electricity hint`,
+    );
+    /* Cash discounts say they are deducted before down-payment / loan / TCO. */
+    assert.ok(html.includes('หักจากราคาก่อนคิดดาวน์ ค่างวด และ TCO'));
+    assert.ok(html.includes('ส่วนลดเงินสด'));
   }
 });
 
@@ -496,7 +564,7 @@ test('the result panel uses one side-by-side table instead of the 8 KPI cards', 
 /* v3.1 — three result tabs + GitHub Pages base path                  */
 /* ------------------------------------------------------------------ */
 
-test('home and all 374 comparison pages ship the three accessible result tabs', () => {
+test('home and all 506 comparison pages ship the three accessible result tabs', () => {
   const targets = [['index.html', pages.get('index.html')], ...comparePages()];
   assert.equal(targets.length, EXPECTED_PAIRS + 1);
 
@@ -573,8 +641,8 @@ test('canonical, Open Graph, asset and body URLs carry the configured siteUrl an
     `<link rel="canonical" href="${SITE}/">`,
     `<meta property="og:url" content="${SITE}/">`,
     `<meta property="og:image" content="${SITE}/assets/images/hero-ev-home.jpg">`,
-    `<link rel="stylesheet" href="${BASE}/assets/style.css">`,
-    `<script type="module" src="${BASE}/assets/app.js">`,
+    `<link rel="stylesheet" href="${BASE}/assets/style.css?v=6.2">`,
+    `<script type="module" src="${BASE}/assets/app.js?v=6.2">`,
     `<body data-page="tco" data-base-path="${BASE}"`,
     `href="${BASE}/"`,
     `href="${BASE}/compare/"`,
@@ -631,7 +699,7 @@ test('the cashflow caption follows the payment mode: never ค่างวด in
 /* v3 — road trip simulator, road tax, HEV shortcut, LINE summary     */
 /* ------------------------------------------------------------------ */
 
-test('home and all 374 comparison pages pre-render the road trip simulator', () => {
+test('home and all 506 comparison pages pre-render the road trip simulator', () => {
   const targets = [['index.html', pages.get('index.html')], ...comparePages()];
   assert.equal(targets.length, EXPECTED_PAIRS + 1);
 
@@ -671,12 +739,23 @@ test('the road trip card states stops and charging minutes from the shared engin
   const result = calcEvVsIce({ ev, ice, annualKm: 15000, years: 10 });
 
   const cma = roadTripInner(result, { routeId: 'chiangmai' });
-  assert.ok(cma.includes('แวะชาร์จ 3 ครั้ง'), 'Chiang Mai needs three DC stops');
-  assert.ok(cma.includes('3 ครั้ง · 108 นาที'), 'stop count and total charge time must be named');
-  assert.ok(cma.includes('กทม. – เชียงใหม่ (เที่ยวเดียว)'));
-  assert.ok(cma.includes('700 กม.'));
+  /* 700 km one way × 2 = 1,400 km → 8 DC stops of 36 minutes on a Dolphin. */
+  assert.ok(cma.includes('แวะชาร์จ 8 ครั้ง'), 'Chiang Mai round trip needs eight DC stops');
+  assert.ok(cma.includes('8 ครั้ง · 288 นาที'), 'stop count and total charge time must be named');
+  assert.ok(cma.includes('กทม. – เชียงใหม่'));
+  assert.ok(cma.includes('1,400 กม. (ไป-กลับ)'));
+
+  /* Same route, one way: 700 km, and the card must say so. */
+  const cmaOneWay = roadTripInner(result, { routeId: 'chiangmai', roundTrip: false });
+  assert.ok(cmaOneWay.includes('700 กม. (ขาเดียว)'), 'one-way must read 700 กม. (ขาเดียว)');
+  assert.match(cmaOneWay, /data-trip-mode value="one" checked/, 'the ขาเดียว radio must be selected');
+
+  /* A typed distance overrides the preset and still obeys the toggle. */
+  const typed = roadTripInner(result, { routeId: 'pattaya', customKm: 400 });
+  assert.ok(typed.includes('800 กม. (ไป-กลับ)'), 'custom 400 km round trip must read 800 กม.');
 
   const pattaya = roadTripInner(result, { routeId: 'pattaya' });
+  assert.ok(pattaya.includes('300 กม. (ไป-กลับ)'), 'Pattaya round trip is 300 km');
   assert.ok(pattaya.includes('แวะชาร์จ 1 ครั้ง'));
 
   const tesla = { name: 'Tesla Model 3', batteryKwh: 60, efficiencyKwhPer100km: 14, dcChargingKw: 170 };
@@ -689,23 +768,24 @@ test('the road trip card states stops and charging minutes from the shared engin
 
 test('the calculator ships the 1-click HEV shortcut under the ICE selector', () => {
   const home = pages.get('index.html');
+  /* ฿599,900 Dolphin → the new ฿719,000 Yaris Ativ HEV is the nearest hybrid. */
   assert.match(
     home,
-    /<button class="hev-switch" type="button" data-switch-hev data-hev-target="honda-city-ehev">/,
+    /<button class="hev-switch" type="button" data-switch-hev data-hev-target="toyota-yaris-ativ-hev">/,
     'home must offer the closest-priced hybrid',
   );
-  assert.ok(home.includes('เทียบไฮบริดงบใกล้กัน: <span data-hev-name>Honda City e:HEV</span>'));
+  assert.ok(home.includes('เทียบไฮบริดงบใกล้กัน: <span data-hev-name>Toyota Yaris Ativ HEV</span>'));
 
   const compare = pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ/index.html');
   assert.match(
     compare,
     new RegExp(
-      `<a class="hev-switch" data-switch-hev data-hev-link href="${BASE}/compare/byd-dolphin-vs-honda-city-ehev/">`,
+      `<a class="hev-switch" data-switch-hev data-hev-link href="${BASE}/compare/byd-dolphin-vs-toyota-yaris-ativ-hev/">`,
     ),
     'a fixed pair links to the matching HEV comparison page',
   );
 
-  const alreadyHybrid = pages.get('compare/byd-dolphin-vs-honda-city-ehev/index.html');
+  const alreadyHybrid = pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ-hev/index.html');
   assert.ok(!alreadyHybrid.includes('data-switch-hev'), 'a hybrid pair must not offer the shortcut');
 });
 
@@ -842,7 +922,10 @@ test('no page carries emoji in labels, headings, pills or buttons', () => {
     assert.ok(!EMOJI.test(html), `${path} contains an emoji`);
   }
   assert.ok(!EMOJI.test(css), 'stylesheet contains an emoji');
-  assert.ok(!EMOJI.test(appJs), 'client script contains an emoji');
+  /* The PNG button confirms success with one tick (U+2713). The emoji class
+     matches it, but it is a typographic check mark that never appears in page
+     copy — the reader-facing rule above stays absolute. */
+  assert.ok(!EMOJI.test(appJs.replace(/\u2713/g, '')), 'client script contains an emoji');
 });
 
 /* ------------------------------------------------------------------ */
@@ -981,6 +1064,18 @@ test('the expanded dataset keeps the existing schema and stays duplicate-free', 
       `${ice.slug} uses an unknown fuel type: ${ice.fuelType}`,
     );
     assert.ok(ice.roadTaxYear >= 1000 && ice.roadTaxYear <= 5000, `${ice.slug} road tax out of band`);
+  }
+
+  /* v6.0 Phase 2: every car declares its own brand-tier resale pair. */
+  for (const vehicle of [...vehicleData.evs, ...vehicleData.ices]) {
+    assert.ok(
+      Number.isFinite(vehicle.resale5Yr) && vehicle.resale5Yr > 0 && vehicle.resale5Yr <= 1,
+      `${vehicle.slug} is missing a 5-year resale ratio`,
+    );
+    assert.ok(
+      Number.isFinite(vehicle.resale10Yr) && vehicle.resale10Yr > 0 && vehicle.resale10Yr < vehicle.resale5Yr,
+      `${vehicle.slug} must keep less value at year 10 than at year 5`,
+    );
   }
 });
 
@@ -1538,14 +1633,396 @@ test('the guide grid, the article and .table-wrap can shrink below 375 px', () =
   assert.ok(wrapBlock.includes('min-width: 0'), 'the wrapper never forces its column wider');
 });
 
-test('the select hides the native arrow in every engine', () => {
-  const block = (css.match(/select\s*\{[^}]*\}/g) || []).find((rule) =>
+test('every select paints exactly one chevron and no native arrow', () => {
+  const chevronRules = (css.match(/select[^{}]*\{[^}]*\}/g) || []).filter((rule) =>
     rule.includes('background-image'),
   );
-  assert.ok(block, 'the select with the custom chevron must exist');
+  assert.equal(chevronRules.length, 1, 'exactly one rule may own the select chevron');
+  const block = chevronRules[0];
   assert.ok(block.includes('-webkit-appearance: none'), 'Safari needs -webkit-appearance');
   assert.ok(block.includes('-moz-appearance: none'), 'Firefox needs -moz-appearance');
   assert.ok(block.includes('appearance: none'), 'the standard property is required too');
+  assert.ok(block.includes('background-repeat: no-repeat'), 'one chevron, never tiled');
+  assert.ok(block.includes('background-size: 18px'), 'one chevron, fixed size');
+  assert.ok(!/background\s*:/.test(block), 'a background shorthand here would wipe the chevron');
+
+  /* A lone `appearance: none` loses to the UA sheet on some Chromium builds, so
+     the reset must be forced and the select must own its white background. */
+  assert.match(block, /-webkit-appearance: none !important/, '-webkit-appearance needs !important');
+  assert.match(block, /-moz-appearance: none !important/, '-moz-appearance needs !important');
+  assert.match(block, /(^|[\s;{])appearance: none !important/, 'appearance: none needs !important');
+  assert.match(block, /background-color:\s*#fff/, 'the select must paint its own white background');
+
+  /* The shared field rule must set the colour with the longhand, or it clears
+     the chevron declared above and Chromium paints its own triangle. */
+  const shared = css.match(/select,\s*input\[type="number"\][^{}]*\{[^}]*\}/);
+  assert.ok(shared, 'the shared field rule must exist');
+  assert.ok(shared[0].includes('background-color: #fff'), 'use background-color, not background');
+  assert.ok(!/background\s*:\s*#fff/.test(shared[0]), 'no background shorthand on selects');
+  assert.ok(shared[0].includes('-webkit-appearance: none'));
+
+  /* Chromium 135+ customizable <select> paints its own picker icon beside our
+     SVG chevron — that was the solid black triangle left of the gray one. */
+  const picker = css.match(/select::picker-icon\s*\{[^}]*\}/);
+  assert.ok(picker, 'modern Chromium picker icon must be neutralised');
+  assert.match(picker[0], /display:\s*none !important/);
+  assert.match(picker[0], /content:\s*none/);
+  assert.match(css, /select::-webkit-details-marker\s*\{[^}]*display:\s*none !important/);
+
+  /* Legacy Edge/IE keep a native arrow even with appearance: none. */
+  assert.match(css, /select::-ms-expand\s*\{[^}]*display:\s*none !important/);
+});
+
+test('Tab 2 "สมมติฐานที่ใช้" quotes the live result, never a frozen 42% / 2.49%', () => {
+  const html = pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ/index.html');
+  const yearly = html.slice(html.indexOf('id="tco-panel-yearly"'), html.indexOf('id="tco-panel-trips"'));
+  assert.ok(yearly.includes('id="tco-assumptions"'), 'the assumptions card needs a live-render hook');
+  assert.ok(
+    yearly.includes('มูลค่าขายต่อปีที่ 5: <strong>BYD Dolphin 46% · Toyota Yaris Ativ 60%</strong>'),
+    'the pre-rendered card must quote the two cars brand tiers',
+  );
+  for (const frozen of ['ดอกเบี้ย flat rate: EV', 'EV 42% · น้ำมัน 55%']) {
+    assert.ok(!html.includes(frozen), `a hard-coded "${frozen}" line must be gone`);
+  }
+
+  const dolphin = vehicleData.evs.find((v) => v.slug === 'byd-dolphin');
+  const atto = vehicleData.evs.find((v) => v.slug === 'byd-atto-3');
+  const yaris = vehicleData.ices.find((v) => v.slug === 'toyota-yaris-ativ');
+  const sealion = vehicleData.ices.find((v) => v.slug === 'byd-sealion-6-dmi');
+
+  /* 0% EV campaign + the real ICE rate. */
+  const zero = assumptionsInner(
+    calcEvVsIce({ ev: dolphin, ice: yaris, paymentMode: 'loan', evInterestRate: 0 }),
+  );
+  assert.ok(zero.includes('ดอกเบี้ย flat rate ที่ใช้: <strong>EV 0.00% · น้ำมัน 2.79%'), zero);
+  assert.ok(!zero.includes('2.49'), 'a 0% campaign must not print the 2.49% default');
+  assert.ok(zero.includes('เงินดาวน์'), 'the down payment belongs on the same line');
+
+  /* Cash mode quotes the standards it would use, and says it charges no interest. */
+  const cash = assumptionsInner(calcEvVsIce({ ev: dolphin, ice: yaris }));
+  assert.ok(cash.includes('โหมดซื้อสด: ไม่คิดดอกเบี้ย'), cash);
+  assert.ok(cash.includes('ค่ามาตรฐานคือ EV 2.49% · น้ำมัน 2.79%'), cash);
+
+  /* Brand tiers travel with the pair; a typed override replaces them. */
+  const brand = assumptionsInner(calcEvVsIce({ ev: atto, ice: sealion, years: 5 }));
+  assert.ok(brand.includes('BYD Atto 3 46% · BYD Sealion 6 DM-i 50%'), brand);
+  const typed = assumptionsInner(calcEvVsIce({ ev: atto, ice: sealion, years: 5, evResalePctAt5Yr: 33 }));
+  assert.ok(typed.includes('BYD Atto 3 33%'), typed);
+
+  /* Electricity: the condo AC meter and a typed 6.50 both move the line. */
+  const condo = assumptionsInner(calcEvVsIce({ ev: dolphin, ice: yaris, lifestyle: 'condo-ac' }));
+  assert.ok(condo.includes('฿5.50/หน่วย'), condo);
+  const typedRate = assumptionsInner(
+    calcEvVsIce({ ev: dolphin, ice: yaris, lifestyle: 'condo-ac', electricityRate: 6.5 }),
+  );
+  assert.ok(typedRate.includes('฿6.50/หน่วย'), typedRate);
+  assert.ok(typedRate.includes('กรอกเองในใบเสนอราคา'), typedRate);
+
+  /* Showroom promos are named with the money they remove. */
+  const promos = assumptionsInner(
+    calcEvVsIce({ ev: dolphin, ice: yaris, freeEvIns1: true, freeWallbox: true }),
+  );
+  assert.ok(promos.includes('ฟรีประกันชั้น 1 ปีแรก'), promos);
+  assert.ok(promos.includes('ฟรี Wallbox + ติดตั้ง'), promos);
+  assert.ok(promos.includes('ค่า wallbox + มิเตอร์ TOU 0 บาท'), promos);
+  assert.ok(
+    assumptionsInner(calcEvVsIce({ ev: dolphin, ice: yaris })).includes('ยังไม่เปิดโปรจากโชว์รูม'),
+    'promos off must say so',
+  );
+
+  /* Resale switched off is stated instead of quoting a percentage. */
+  const noResale = assumptionsInner(calcEvVsIce({ ev: dolphin, ice: yaris, includeResale: false }));
+  assert.ok(noResale.includes('ยังไม่หักมูลค่าขายต่อ'), noResale);
+
+  /* app.js re-renders the same builder on every input. */
+  assert.ok(appJs.includes("const assumptions = $('#tco-assumptions');"), 'app.js must find the hook');
+  assert.ok(appJs.includes('assumptions.innerHTML = assumptionsInner(result);'), 'app.js must re-render it');
+});
+
+test('the year axis prints "10 ปี" on one line above a pill break-even callout', () => {
+  /* One <text> per tick, unit included — the stacked 10 / ปี pair is gone. */
+  assert.ok(!appJs.includes('<tspan'), 'year labels must never be split into tspans');
+  assert.ok(appJs.includes('const unitLabel = (year) => `${year} ปี`;'), 'unit rides the same text node');
+  assert.ok(appJs.includes('const labelY = H - pad.b + 20;'), 'every tick shares one baseline');
+  assert.match(appJs, /y="\$\{labelY\}"/, 'ticks must use that baseline');
+  assert.ok(!appJs.includes('pad.b + 32'), 'the separate bottom-right ปี label must be gone');
+  assert.ok(!appJs.includes('text-anchor="end">ปี</text>'), 'no second unit label');
+
+  /* Ample bottom padding in both viewBoxes. */
+  assert.ok(appJs.includes('{ l: 54, r: 44, t: 22, b: 46 }'), 'compact bottom padding');
+  assert.ok(appJs.includes('{ l: 76, r: 50, t: 26, b: 48 }'), 'desktop bottom padding');
+
+  /* Geometry: the tallest glyph box stays clear of the viewBox bottom edge for
+     the desktop chart (336), the Tab 1 mini chart (230) and the 375 px chart. */
+  for (const chart of [
+    { name: 'desktop #tco-chart', h: 336, padB: 48, font: 11 },
+    { name: '#tco-chart-mini', h: 230, padB: 48, font: 11 },
+    { name: 'mobile #tco-chart', h: 250, padB: 46, font: 13 },
+  ]) {
+    const baseline = chart.h - chart.padB + 20;
+    const descent = chart.font * 0.24;
+    assert.ok(
+      baseline + descent <= chart.h - 8,
+      `${chart.name}: "10 ปี" baseline ${baseline} + descent ${descent} would touch the bottom edge`,
+    );
+  }
+
+  /* The last tick is anchored `end`, so the label grows leftwards from the plot
+     edge and can never clip on the right. */
+  assert.match(appJs, /anchor = index === 0 \? 'start' : index === yearTicks\.length - 1 \? 'end' : 'middle'/);
+
+  /* Break-even badge sits in a rounded rect pill, clamped inside the plot box. */
+  assert.ok(appJs.includes('<g class="marker-callout">'), 'the callout must be a group');
+  assert.ok(appJs.includes('class="marker-pill"'), 'the pill rect is missing');
+  assert.ok(appJs.includes('const pillW = Math.min(pw,'), 'the pill may never be wider than the plot');
+  assert.ok(
+    appJs.includes('Math.min(Math.max(mx - pillW / 2, minX), Math.max(minX, maxX))'),
+    'horizontal clamp missing',
+  );
+  assert.ok(
+    appJs.includes('pillY = Math.min(Math.max(pillY, minY), Math.max(minY, maxY));'),
+    'vertical clamp missing',
+  );
+  assert.ok(appJs.includes('if (pillY < minY) pillY = my + 11;'), 'a top-edge crossing must flip the pill');
+  assert.match(css, /\.marker-pill\s*\{[^}]*fill:\s*#fff/, 'the pill needs a white fill');
+  assert.match(css, /\.marker-pill\s*\{[^}]*stroke:\s*#d1d5db/, 'the pill needs a thin border');
+});
+
+test('the phone verdict bar re-measures on every scroll frame and its button jumps to the verdict', () => {
+  /* Geometry is authoritative on both / and /compare/<slug>/: the rAF scroll
+     listener is registered unconditionally, before (and not instead of) the
+     IntersectionObserver, so the bar hides whenever the verdict is on screen. */
+  assert.ok(appJs.includes('const queueMeasure = () => {'), 'a shared rAF re-measure is required');
+  assert.ok(appJs.includes("window.addEventListener('scroll', queueMeasure, { passive: true })"));
+  assert.ok(appJs.includes("window.addEventListener('resize', queueMeasure, { passive: true })"));
+  assert.ok(
+    appJs.indexOf("window.addEventListener('scroll', queueMeasure") <
+      appJs.indexOf('new window.IntersectionObserver'),
+    'the scroll re-measure must not live in the else branch of the observer',
+  );
+  assert.ok(appJs.includes('window.requestAnimationFrame'), 'measuring must ride rAF');
+
+  /* The jump button switches to Tab 1, waits for layout, then scrolls with the
+     sticky header compensated — and keeps scrollIntoView as a fallback. */
+  assert.ok(appJs.includes('const jumpToVerdict = () => {'));
+  assert.ok(appJs.includes("$('.site-header')"), 'the sticky header offset is required');
+  assert.ok(appJs.includes("window.scrollTo({ top, behavior: 'smooth' })"));
+  assert.ok(appJs.includes("target.scrollIntoView({ block: 'start', inline: 'nearest' })"));
+  assert.match(appJs, /window\.requestAnimationFrame\(\(\) => window\.requestAnimationFrame\(jumpToVerdict\)\)/);
+  assert.ok(appJs.includes("if (summaryTab && !wasSelected) summaryTab.click();"));
+  assert.ok(css.includes('scroll-margin-top: 5.2rem'), 'the cards need a scroll-margin for the header');
+  assert.match(css, /#tco-result,\s*#tco-verdict\s*\{[^}]*scroll-margin-top/);
+});
+
+test('numeric fields recalculate on input and the HEV chip updates in the same tick', () => {
+  /* One explicit live list covers the loan rates and every override field. */
+  assert.ok(appJs.includes('const liveNumberFields = $$('), 'a live numeric list is required');
+  const list = appJs.slice(appJs.indexOf('const liveNumberFields = $$('));
+  for (const selector of ['#ev-loan-rate', '#ice-loan-rate', '#ov-electricity', '#ov-ev-discount', '#ov-ice-discount', '[data-override]']) {
+    assert.ok(list.slice(0, 260).includes(selector), `${selector} must recalculate while typing`);
+  }
+  const binder = appJs.slice(appJs.indexOf('liveNumberFields.forEach'), appJs.indexOf('liveNumberFields.forEach') + 260);
+  assert.ok(binder.includes("addEventListener('input'"), 'typing must recalc without blur');
+  assert.ok(binder.includes("addEventListener('change'"), 'steppers and paste must recalc too');
+  assert.ok(
+    !appJs.includes("overrideInputs.forEach((input) => input.addEventListener('input', rerender));"),
+    'the override inputs must not be bound twice',
+  );
+
+  /* The HEV chip rewrites its text and target synchronously with the select. */
+  assert.ok(appJs.includes('if (nextEv && nextIce) syncHevSwitch(nextEv, nextIce);'), 'chip sync missing');
+  assert.ok(
+    appJs.indexOf('syncHevSwitch(nextEv, nextIce)') < appJs.indexOf('.forEach(bind)'),
+    'the chip must update before the debounced render is wired',
+  );
+  assert.ok(appJs.includes("if (label) label.textContent = suggestion.name;"), 'the chip text is rewritten');
+  assert.ok(appJs.includes('hevBtn.dataset.hevTarget = suggestion.slug;'), 'the chip target is rewritten');
+});
+
+test('dealer-quote overrides carry hooks for the car names and standard values', () => {
+  for (const path of ['index.html', 'compare/byd-atto-3-vs-toyota-corolla-cross-hev/index.html']) {
+    const html = pages.get(path);
+    assert.equal(
+      (html.match(/data-override-label="/g) || []).length,
+      11,
+      `${path} needs a label hook on all 11 overrides`,
+    );
+    assert.equal(
+      (html.match(/data-override-hint="/g) || []).length,
+      11,
+      `${path} needs a hint hook on all 11 overrides`,
+    );
+    assert.equal(
+      (html.match(/data-default-value="/g) || []).length,
+      11,
+      `${path} needs the car default on all 11 inputs`,
+    );
+    assert.ok(html.includes('data-override-note'), `${path} needs the helper note`);
+  }
+
+  const home = pages.get('index.html');
+  assert.ok(home.includes('data-override-label="evPrice">ราคา BYD Dolphin (บาท)'));
+  assert.ok(home.includes('data-override-label="icePrice">ราคา Toyota Yaris Ativ (บาท)'));
+  assert.ok(home.includes('data-override-label="evInsurance">ประกัน BYD Dolphin / ปี'));
+  assert.ok(
+    home.includes('data-override-label="iceResale">มูลค่าขายต่อ Toyota Yaris Ativ ปีที่ 5 (%)'),
+  );
+  assert.ok(home.includes('data-override-hint="evPrice">ค่ามาตรฐาน ฿599,900 บาท'));
+  assert.ok(home.includes('data-override-hint="icePrice">ค่ามาตรฐาน ฿549,000 บาท'));
+
+  /* The ฿1,094,000 pair proves the labels are per-car, not hard-coded. */
+  const pair = pages.get('compare/byd-atto-3-vs-toyota-corolla-cross-hev/index.html');
+  assert.ok(pair.includes('data-override-label="evPrice">ราคา BYD Atto 3 (บาท)'));
+  assert.ok(
+    pair.includes('data-override-label="icePrice">ราคา Toyota Corolla Cross HEV (บาท)'),
+  );
+  assert.ok(pair.includes('data-override-hint="icePrice">ค่ามาตรฐาน ฿1,094,000 บาท'));
+});
+
+test('the HEV chip tracks the EV price instead of a hard-coded City e:HEV', () => {
+  /* ฿599,900 Dolphin → the new ฿719,000 Yaris Ativ HEV is the nearest hybrid. */
+  const home = pages.get('index.html');
+  assert.match(home, /<button class="hev-switch" type="button" data-switch-hev data-hev-target="toyota-yaris-ativ-hev">/);
+  assert.ok(home.includes('เทียบไฮบริดงบใกล้กัน: <span data-hev-name>Toyota Yaris Ativ HEV</span>'));
+
+  /* ฿899,900 Atto 3 → the ฿899,000 Yaris Cross HEV is nearer, so the chip and
+     its click target both move. */
+  const atto = pages.get('compare/byd-atto-3-vs-toyota-corolla-cross-hev/index.html');
+  assert.match(
+    atto,
+    new RegExp(
+      `<a class="hev-switch" data-switch-hev data-hev-link href="${BASE}/compare/byd-atto-3-vs-toyota-yaris-cross-hev/">`,
+    ),
+  );
+  assert.ok(atto.includes('<span data-hev-name>Toyota Yaris Cross HEV</span>'));
+
+  /* Already comparing that exact hybrid → the chip disappears. */
+  assert.ok(!pages.get('compare/byd-atto-3-vs-toyota-yaris-cross-hev/index.html').includes('data-switch-hev'));
+  assert.ok(!pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ-hev/index.html').includes('data-switch-hev'));
+  /* The ฿729,000 City e:HEV is no longer the nearest hybrid to the Dolphin, so
+     that pair now offers the chip instead of hiding it. */
+  assert.ok(pages.get('compare/byd-dolphin-vs-honda-city-ehev/index.html').includes('data-switch-hev'));
+});
+
+test('the sticky phone verdict bar ships on / and /compare/<slug>/ only', () => {
+  for (const path of ['index.html', 'compare/byd-dolphin-vs-toyota-yaris-ativ/index.html']) {
+    const html = pages.get(path);
+    assert.match(
+      html,
+      /<div class="mobile-verdict-bar" id="mobile-verdict-bar" data-mobile-verdict role="region" aria-label="สรุปผลแบบเร็ว" hidden>/,
+      `${path} needs the hidden sticky bar shell`,
+    );
+    const inner = html.match(/<div class="mv-body" id="mobile-verdict-inner">([\s\S]*?)<\/div>\s*<\/div>/);
+    assert.ok(inner, `${path} needs bar content`);
+    assert.ok(inner[1].includes('class="mv-pill'), 'the bar needs a winner pill');
+    assert.ok(/<p class="mv-numbers">[^<]*฿/.test(inner[1]), 'the bar needs the net gap + baht');
+    assert.ok(inner[1].includes('คุ้มทุน'), 'the bar needs the payback');
+    assert.ok(inner[1].includes('data-mobile-verdict-cta'), 'the bar needs the jump button');
+    assert.ok(inner[1].includes('ดูผลเต็ม'), 'the button copy');
+  }
+  for (const path of ['dc-charge/index.html', 'used-ev/index.html', 'compare/index.html']) {
+    assert.ok(!pages.get(path).includes('id="mobile-verdict-bar"'), `${path} must not carry the bar`);
+  }
+
+  assert.ok(css.includes('.mobile-verdict-bar'), 'bar styles missing');
+  assert.ok(css.includes('max(10px, env(safe-area-inset-bottom'), 'safe-area padding missing');
+  assert.match(css, /@media \(max-width: 960px\)\s*\{[\s\S]*?\.mobile-verdict-bar\.is-visible\s*\{[^}]*display:\s*block/);
+  assert.ok(css.includes('body[data-page="tco"]'), 'body padding for the bar missing');
+  assert.ok(css.includes('padding-bottom: calc(4.7rem'), 'body padding for the bar missing');
+  assert.ok(appJs.includes("matchMedia('(max-width: 960px)')"), 'bar must be phone-only');
+  assert.ok(appJs.includes('IntersectionObserver'), 'bar must react to the verdict card');
+  assert.ok(appJs.includes('mobileVerdictInner(result)'), 'bar must update with every render');
+});
+
+test('the ต่างกัน column names the winner and colour-codes it', () => {
+  const ev = vehicleData.evs.find((v) => v.slug === 'byd-dolphin');
+  const ice = vehicleData.ices.find((v) => v.slug === 'toyota-yaris-ativ');
+  const result = calcEvVsIce({ ev, ice, annualKm: 15000, years: 10 });
+  const table = tcoTable(result);
+
+  assert.ok(table.includes('class="diff diff-ev"'), 'EV-winning rows need the teal class');
+  assert.ok(table.includes('class="diff diff-ice"'), 'ICE-winning rows need the ochre class');
+  assert.ok(table.includes('EV ถูกกว่า ฿'), 'the row must name the winner and the gap');
+  assert.ok(/น้ำมันถูกกว่า ฿/.test(table), 'the ICE side must read as Thai, not machine-built');
+
+  const resale = result.ev.resaleValue >= result.ice.resaleValue;
+  const row = table.match(
+    /มูลค่าขายต่อโดยประมาณ<\/th>[\s\S]*?<td class="diff (diff-\w+)">([^<]+)<\/td>/,
+  );
+  assert.ok(row, 'the resale row needs a directional cell');
+  assert.equal(row[1], resale ? 'diff-ev' : 'diff-ice', 'higher resale wins the row');
+  assert.ok(
+    row[2].startsWith(resale ? 'EV ขายต่อสูงกว่า' : 'น้ำมันขายต่อสูงกว่า'),
+    `resale wording must follow the higher value, got ${row[2]}`,
+  );
+
+  for (const cls of ['.data-table .diff-ev', '.data-table .diff-ice', '.data-table .diff-tie']) {
+    assert.ok(css.includes(cls), `missing ${cls} colour rule`);
+  }
+});
+
+test('the break-even chart sits in Tab 1 without colliding with Tab 2 ids', () => {
+  for (const path of ['index.html', 'compare/byd-dolphin-vs-toyota-yaris-ativ/index.html']) {
+    const html = pages.get(path);
+    const summary = html.slice(html.indexOf('id="tco-panel-summary"'), html.indexOf('id="tco-panel-yearly"'));
+    const yearly = html.slice(html.indexOf('id="tco-panel-yearly"'), html.indexOf('id="tco-panel-trips"'));
+
+    assert.ok(summary.includes('id="tco-chart-mini"'), `${path}: tab 1 needs the chart host`);
+    assert.ok(summary.includes('class="chart-mini"'), `${path}: tab 1 needs the chart block`);
+    assert.ok(!summary.includes('id="tco-chart"'), `${path}: tab 1 must not reuse tab 2's id`);
+    assert.ok(summary.indexOf('class="cashflow"') < summary.indexOf('id="tco-chart-mini"'), `${path}: chart goes under the bars`);
+    assert.ok(yearly.includes('id="tco-chart"'), `${path}: tab 2 keeps the full chart`);
+    assert.ok(yearly.includes('id="tco-table"'), `${path}: tab 2 keeps the yearly table`);
+    assert.equal((html.match(/id="tco-chart"/g) || []).length, 1, `${path}: exactly one #tco-chart`);
+    assert.equal((html.match(/id="tco-chart-mini"/g) || []).length, 1, `${path}: exactly one mini host`);
+  }
+  assert.ok(css.includes('.chart-mini'));
+  assert.ok(appJs.includes("$('#tco-chart-mini')"), 'app.js must paint the tab-1 chart');
+});
+
+test('the break-even SVG keeps a right gutter so the last year tick cannot clip', () => {
+  assert.ok(appJs.includes('r: 50'), 'desktop right gutter');
+  assert.ok(appJs.includes('r: 44'), 'compact right gutter');
+  assert.ok(
+    appJs.includes("index === yearTicks.length - 1 ? 'end' : 'middle'"),
+    'the final x tick must be anchored end',
+  );
+  assert.ok(appJs.includes("index === 0 ? 'start'"), 'the first x tick must be anchored start');
+  assert.ok(appJs.includes('is-compact'), 'a compact viewBox is required for 375 px');
+  assert.ok(css.includes('.chart-figure svg.is-compact .axis-text'), 'compact type size missing');
+  assert.ok(css.includes('font-size: 13px'), 'compact axis type must stay readable');
+  assert.ok(css.includes('.chart-figure svg'), 'svg sizing rules missing');
+});
+
+test('the desktop calculator column scrolls with the page (no inner scrollbar)', () => {
+  assert.ok(!css.includes('max-height: calc(100vh'), 'the calc panel must not cap its height');
+  assert.ok(!/\.calc-panel\s*\{[^}]*overflow-y:\s*auto/.test(css), 'no nested scrollbar on the card');
+  const block = css.match(/@media \(min-width: 1000px\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(block, 'the 1000 px layout block exists');
+  assert.ok(block[0].includes('align-self: start'), 'the form column must align to the top');
+  assert.ok(!block[0].includes('position: sticky'), 'the form column must not stick');
+  assert.ok(!block[0].includes('overflow-y'), 'the media block must not trap the scroll');
+});
+
+test('phone-width tab panels and tables can shrink to 375 px', () => {
+  const guard = css.match(/\.calc-result-col,[\s\S]*?\{[^}]*\}/);
+  assert.ok(guard, 'the shrink guard block is missing');
+  for (const selector of ['.calc-result-col', '.result-tabs', '.tab-panel', '.tab-panel > *', '.compare-summary']) {
+    assert.ok(guard[0].includes(selector), `${selector} must be in the shrink guard`);
+  }
+  assert.ok(guard[0].includes('min-width: 0'), 'ancestors must be able to shrink');
+  assert.ok(guard[0].includes('max-width: 100%'), 'ancestors must never exceed the viewport');
+  assert.ok(css.includes('.table-wrap'), 'tables keep their own scroller');
+});
+
+test('the four actions are a clean 2 × 2 grid on a phone', () => {
+  const block = css.slice(css.indexOf('@media (max-width: 640px)'));
+  assert.ok(block.includes('.btn-row'), 'the phone action row needs its own layout');
+  assert.ok(block.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'), '2-up grid');
+  assert.ok(block.includes('min-height: 44px'), 'targets stay thumb-sized');
+  /* Four buttons fill 2 × 2: no action may span both columns any more, because
+     the third one is the PNG card and a full-width row would leave a gap. */
+  assert.ok(!block.includes('.btn-row .btn:nth-child(3)'), 'no action spans the full row');
 });
 
 test('the precomputed comparison table uses reader copy, not developer copy', () => {
@@ -1677,7 +2154,9 @@ const GUIDE_COVERS = [
   ['dc-charging-networks-thailand', 'hero-dc-charge.jpg'],
   ['solar-roof-ev-sizing', 'hero-solar-ev.jpg'],
   ['used-ev-buying-guide', 'hero-used-ev.jpg'],
-  ['ev-insurance-guide', 'hero-used-ev.jpg'],
+  /* v6.0 Phase 2: the insurance guide no longer reuses hero-used-ev.jpg, so
+     all five /guides/ cards show five different photographs. */
+  ['ev-insurance-guide', 'hero-compare-road.jpg'],
 ];
 
 const THAI_TEXT = /[\u0E00-\u0E7F]/;
@@ -1732,7 +2211,7 @@ test('every page emits og:image and the twitter large-image card', () => {
   }
 });
 
-test('the six hubs and all 374 comparisons point og:image at their own photo', () => {
+test('the six hubs and all 506 comparisons point og:image at their own photo', () => {
   for (const [path, file] of HERO_PAGES) {
     assert.ok(
       pages.get(path).includes(`<meta property="og:image" content="${SITE}/assets/images/${file}">`),
@@ -1799,8 +2278,12 @@ test('the home calculator grid and guide strip carry lazy 16:9 thumbnails', () =
       `home is missing the ${file} calculator card`,
     );
   }
+  /* The popular-pairs grid itself stays image-free; a guide cover elsewhere on
+     the page is not a repeated pair thumbnail. */
+  const pairsGrid = home.slice(home.indexOf('<div class="compare-links">'));
+  assert.ok(pairsGrid.length > 0, 'the popular-pairs grid is missing');
   assert.ok(
-    !home.includes('hero-compare-road.jpg'),
+    !/<img/.test(pairsGrid.slice(0, pairsGrid.indexOf('</div>') + 6)),
     'the popular-pairs grid must not repeat one thumbnail on every link',
   );
   assert.equal((home.match(/class="guide-cover"/g) || []).length, 3, 'home needs three guide covers');
@@ -2102,7 +2585,7 @@ test('P0 monetization: every active affiliate CTA block displays ลิงก์
 test('P1 /about/ page exists, is in sitemap, carries AboutPage JSON-LD, affiliate disclosure and official links', () => {
   const html = pages.get('about/index.html');
   assert.ok(html, 'dist/about/index.html must exist');
-  assert.equal(EXPECTED_SITEMAP_URLS, 248);
+  assert.equal(EXPECTED_SITEMAP_URLS, 309);
 
   const locs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
   assert.ok(locs.has(`${SITE}/about/`), 'sitemap.xml must include /about/');
@@ -2286,4 +2769,556 @@ test('Top-searched 4 new Thai models: key pairs are built and indexed in sitemap
     !locs.has(`${SITE}/compare/tesla-model-y-vs-nissan-almera/`),
     'tesla-model-y-vs-nissan-almera must be absent from sitemap.xml',
   );
+});
+
+/* ------------------------------------------------------------------ */
+/* v6.0 Phase 2 — showroom promos, Thai cars, filters, trip, assets    */
+/* ------------------------------------------------------------------ */
+
+test('Phase 2: the /compare/ directory ships a brand filter and a same-budget toggle', () => {
+  const html = pages.get('compare/index.html');
+  assert.ok(html.includes('<select id="compare-brand">'), 'missing #compare-brand');
+  assert.ok(html.includes('<option value="">ทุกแบรนด์</option>'), 'the brand filter needs an all-brands option');
+  assert.match(html, /<input type="checkbox" id="compare-same-budget">/);
+  assert.ok(html.includes('เฉพาะคู่งบใกล้กัน (±฿200,000)'));
+  assert.ok(html.includes('data-reset-filters'), 'the empty state needs a reset button');
+  assert.match(html, /<div class="empty-state" id="compare-empty" hidden>/);
+  assert.ok(html.includes('ล้างตัวกรองทั้งหมด'));
+
+  /* Every brand that appears anywhere in the dataset is selectable. */
+  const brands = new Set([
+    ...vehicleData.evs.map((v) => v.brand),
+    ...vehicleData.ices.map((v) => v.brand),
+  ]);
+  const options = [...html.matchAll(/<select id="compare-brand">([\s\S]*?)<\/select>/g)][0][1];
+  for (const brand of brands) {
+    assert.ok(options.includes(`<option value="${brand}">${brand}</option>`), `brand filter missing ${brand}`);
+  }
+  /* Still a segment filter, and the search box survived the upgrade. */
+  assert.ok(html.includes('id="compare-segment"'));
+  assert.ok(html.includes('id="compare-search"'));
+});
+
+test('Phase 2: /compare/ cards carry the data the filters read and are relevance-sorted', () => {
+  const html = pages.get('compare/index.html');
+  assert.ok((html.match(/data-ev-brand="/g) || []).length >= EXPECTED_PAIRS);
+  assert.ok((html.match(/data-ice-brand="/g) || []).length >= EXPECTED_PAIRS);
+  assert.ok((html.match(/data-price-gap="/g) || []).length >= EXPECTED_PAIRS);
+  assert.ok((html.match(/data-relevance="/g) || []).length >= EXPECTED_PAIRS);
+
+  /* Same-budget pairs must all come before the first mismatched pair. */
+  const flags = [...html.matchAll(/data-same-budget="([01])"/g)].map((m) => m[1]);
+  assert.equal(flags.length, EXPECTED_PAIRS, 'every card needs a same-budget flag');
+  const lastSame = flags.lastIndexOf('1');
+  const firstOther = flags.indexOf('0');
+  assert.ok(firstOther === -1 || lastSame < firstOther, 'same-budget pairs must be listed first');
+
+  /* And the very first card is a real cross-shop, not a 1.75x mismatch. */
+  assert.equal(flags[0], '1', 'the top card must be a realistic same-budget comparison');
+
+  const best = vehicleData.evs
+    .flatMap((ev) => vehicleData.ices.map((ice) => ({ ev, ice, rel: pairRelevance(ev, ice) })))
+    .sort((a, b) => b.rel - a.rel);
+  assert.ok(
+    html.includes(`/compare/${best[0].ev.slug}-vs-${best[0].ice.slug}/`),
+    'the highest-relevance pair must be built',
+  );
+});
+
+test('Phase 2: the six new Thai models are in the dataset and get real pages', () => {
+  const NEW = {
+    'byd-sealion-6-dmi': { price: 999900, fuelType: 'PHEV (เบนซิน + ไฟฟ้า)', phev: true, resale: [0.5, 0.26] },
+    'toyota-yaris-ativ-hev': { price: 719000, fuelType: 'Gasohol 91', resale: [0.6, 0.35] },
+    'toyota-fortuner': { price: 1375000, fuelType: 'Diesel', resale: [0.6, 0.35] },
+    'toyota-hilux-revo': { price: 860000, fuelType: 'Diesel', resale: [0.6, 0.35] },
+    'ford-ranger': { price: 899000, fuelType: 'Diesel', resale: [0.52, 0.28] },
+    'honda-accord-ehev': { price: 1529000, fuelType: 'Gasohol 91', resale: [0.58, 0.33] },
+  };
+  for (const [slug, spec] of Object.entries(NEW)) {
+    const car = vehicleData.ices.find((v) => v.slug === slug);
+    assert.ok(car, `missing new Thai model ${slug}`);
+    assert.equal(car.price, spec.price, `${slug} price`);
+    assert.equal(car.fuelType, spec.fuelType, `${slug} fuel type`);
+    assert.equal(car.resale5Yr, spec.resale[0], `${slug} resale5Yr`);
+    assert.equal(car.resale10Yr, spec.resale[1], `${slug} resale10Yr`);
+    if (spec.phev) assert.equal(car.isPhev, true, 'the Sealion 6 must be flagged as a PHEV');
+
+    for (const ev of vehicleData.evs.slice(0, 3)) {
+      const path = `compare/${ev.slug}-vs-${slug}/index.html`;
+      assert.ok(pages.has(path), `missing page ${path}`);
+      assert.ok(pages.get(path).includes(car.name), `${path} must name ${car.name}`);
+    }
+  }
+
+  /* BYD Sealion 6 DM-i is a ฿999,900 SUV: realistic match-ups are indexed. */
+  const locs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
+  for (const pair of [
+    'byd-atto-3-vs-byd-sealion-6-dmi',
+    'geely-ex5-vs-toyota-yaris-ativ-hev',
+    'byd-sealion-7-vs-toyota-fortuner',
+    'byd-seal-vs-honda-accord-ehev',
+  ]) {
+    const html = pages.get(`compare/${pair}/index.html`);
+    assert.ok(html, `missing ${pair}`);
+    assert.ok(
+      html.includes('<meta name="robots" content="index,follow,max-image-preview:large">'),
+      `${pair} must be indexable`,
+    );
+    assert.ok(locs.has(`${SITE}/compare/${pair}/`), `${pair} must be in sitemap.xml`);
+  }
+
+  /* Pickups stay out of the index, exactly as before. */
+  for (const pair of ['byd-atto-3-vs-toyota-hilux-revo', 'byd-atto-3-vs-ford-ranger']) {
+    assert.ok(
+      pages.get(`compare/${pair}/index.html`).includes('<meta name="robots" content="noindex,follow">'),
+      `${pair} must stay noindex`,
+    );
+    assert.ok(!locs.has(`${SITE}/compare/${pair}/`), `${pair} must be absent from sitemap.xml`);
+  }
+});
+
+test('Phase 2: every page cache-busts style.css and app.js with ?v=6.2', () => {
+  for (const [path, html] of pages) {
+    assert.ok(
+      html.includes(`href="${withBase('/assets/style.css')}?v=6.2"`),
+      `${path} must cache-bust the stylesheet`,
+    );
+    assert.ok(
+      html.includes(`src="${withBase('/assets/app.js')}?v=6.2"`),
+      `${path} must cache-bust the script`,
+    );
+  }
+  assert.ok(appJs.includes('?v=6.2') === false, 'the token belongs to the templates, not app.js');
+});
+
+test('Phase 2: /guides/ shows five distinct cover photographs', () => {
+  const hub = pages.get('guides/index.html');
+  const covers = [...hub.matchAll(/class="guide-cover"><img src="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(covers.length, 5, 'the hub must list five guide covers');
+  assert.equal(new Set(covers).size, 5, 'no two guide cards may share a cover');
+  for (const file of [
+    'hero-tou-meter.jpg',
+    'hero-dc-charge.jpg',
+    'hero-solar-ev.jpg',
+    'hero-used-ev.jpg',
+    'hero-compare-road.jpg',
+  ]) {
+    assert.ok(
+      covers.some((src) => src.endsWith(`/assets/images/${file}`)),
+      `the hub covers must include ${file}`,
+    );
+  }
+  /* used-ev kept its own shot; only the insurance card moved. */
+  const insurance = pages.get('guides/ev-insurance-guide/index.html');
+  assert.ok(
+    insurance.includes(`src="${withBase('/assets/images/hero-compare-road.jpg')}"`),
+    'the insurance guide must use hero-compare-road.jpg',
+  );
+  /* The article covers stay distinct (tool-card thumbnails elsewhere on the
+     page are a different thing and are allowed to repeat a shot). */
+  assert.ok(
+    /<figure class="article-cover">\s*<img src="[^"]*hero-used-ev\.jpg"/.test(
+      pages.get('guides/used-ev-buying-guide/index.html'),
+    ),
+    'the used-EV guide must keep its own article cover',
+  );
+});
+
+test('Phase 2: showroom rate inputs, baht down-payment preview and promo toggles render', () => {
+  for (const path of ['index.html', 'compare/byd-dolphin-vs-toyota-yaris-ativ/index.html']) {
+    const html = pages.get(path);
+
+    /* Editable flat rates, 0% supported on both sides. */
+    assert.match(html, /id="ev-loan-rate"[^>]*min="0"[^>]*max="10"[^>]*step="0.01"/, `${path} EV rate`);
+    assert.match(html, /id="ice-loan-rate"[^>]*min="0"[^>]*max="10"[^>]*step="0.01"/, `${path} ICE rate`);
+
+    /* Live baht down-payment beside the % control. */
+    assert.match(html, /id="down-payment-baht"[^>]*data-down-baht>เงินดาวน์เป็นบาท: EV ฿/);
+    assert.match(html, /id="down-payment-out"[^>]*>\d+% \(EV ฿[\d,]+ · น้ำมัน ฿[\d,]+\)/);
+
+    /* The two Phase-2 showroom promos. */
+    assert.match(html, /id="free-ev-ins1"[^>]*type="checkbox"|type="checkbox" id="free-ev-ins1"/);
+    assert.match(html, /<input type="checkbox" id="free-ev-ins1" name="free-ev-ins1">/);
+    assert.match(html, /<input type="checkbox" id="free-wallbox" name="free-wallbox">/);
+    assert.ok(html.includes('ฟรีประกันชั้น 1 ปีแรก (EV)'));
+    assert.ok(html.includes('ฟรี Wallbox + ติดตั้ง'));
+    assert.ok(html.includes('class="promo-grid"'));
+    assert.ok(!/<input[^>]*id="free-ev-ins1"[^>]*checked/.test(html), `${path} promos default off`);
+  }
+});
+
+test('Phase 2: the resale toggle names the pair\u2019s real brand-tier percentages', () => {
+  const home = pages.get('index.html');
+  /* BYD Dolphin 46% · Toyota Yaris Ativ 60% at year 5. */
+  assert.ok(
+    home.includes('data-resale-note>EV ขายต่อ 46% · น้ำมัน 60% ที่ปีที่ 5 (ตามแบรนด์)'),
+    'the resale switch must quote both brands',
+  );
+
+  const ativ = pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ-hev/index.html');
+  assert.ok(ativ.includes('EV ขายต่อ 46% · น้ำมัน 60%'), 'a Toyota hybrid keeps 60%');
+
+  const neta = pages.get('compare/neta-v-ii-vs-mitsubishi-xpander/index.html');
+  assert.ok(neta.includes('EV ขายต่อ 37% · น้ำมัน 50%'), 'a NETA keeps only 37%');
+
+  /* The dealer-quote defaults carry the same numbers the engine uses. */
+  assert.ok(home.includes('data-default-value="46"'), 'EV resale default must be the car tier');
+  assert.ok(home.includes('data-default-value="60"'), 'ICE resale default must be the car tier');
+});
+
+test('Phase 2: the electricity override sits in the quote panel with a live standard-rate hint', () => {
+  const home = pages.get('index.html');
+  assert.match(home, /data-override="electricityRate"[^>]*data-default-value="2\.64"/);
+  assert.ok(home.includes('อัตราค่าไฟหลัก (บาท/หน่วย)'));
+  assert.ok(home.includes('ค่ามาตรฐาน ฿2.64/หน่วย'), 'the TOU standard rate must be quoted');
+  assert.ok(home.includes('ส่วนลดเงินสด'), 'cash discount fields must exist');
+  assert.ok(home.includes('หักจากราคาก่อนคิดดาวน์ ค่างวด และ TCO'));
+});
+
+test('Phase 2: the road trip card is one-way based with a round-trip switch and custom km', () => {
+  const html = pages.get('compare/byd-dolphin-vs-toyota-yaris-ativ/index.html');
+  assert.ok(html.includes('data-trip-mode-group'), 'missing the trip-mode group');
+  assert.match(html, /data-trip-mode value="round" checked/);
+  assert.match(html, /data-trip-mode value="one"/);
+  assert.ok(html.includes('ไป-กลับ (×2)'));
+  assert.ok(html.includes('ขาเดียว'));
+  assert.match(html, /data-trip-km inputmode="numeric" min="50" max="2000"/);
+  assert.ok(html.includes('กำหนดระยะทางเอง (กม.)'));
+
+  /* Route pills show the ONE-WAY distance, never the doubled one. */
+  for (const [label, km] of [
+    ['พัทยา', 150],
+    ['เขาใหญ่', 180],
+    ['หัวหิน', 200],
+    ['เชียงใหม่', 700],
+    ['ภูเก็ต', 850],
+  ]) {
+    assert.ok(
+      html.includes(`${label} <span>${km} กม.</span>`),
+      `${label} must show its one-way distance ${km} กม.`,
+    );
+  }
+  /* The default /compare/ pair runs the หัวหิน trip, doubled. */
+  assert.ok(html.includes('400 กม. (ไป-กลับ)'), 'Hua Hin round trip must read 400 กม.');
+});
+
+test('Phase 2: app.js wires every new control the templates ship', () => {
+  for (const token of [
+    'evCashDiscount',
+    'iceCashDiscount',
+    'electricityRate',
+    'freeEvIns1',
+    'freeWallbox',
+    'compare-brand',
+    'compare-same-budget',
+    'data-reset-filters',
+    'data-trip-mode',
+    'data-trip-km',
+    'data-down-baht',
+    'ev-loan-rate',
+    'ice-loan-rate',
+  ]) {
+    assert.ok(appJs.includes(token), `app.js must handle ${token}`);
+  }
+  /* The same-budget threshold lives in one shared place. */
+  assert.ok(appJs.includes('sameBudget'));
+});
+
+/* ------------------------------------------------------------------ */
+/* Milestone 6D (v6.2) — EV ชน EV + 1-click share card                */
+/* ------------------------------------------------------------------ */
+
+const PHASE3_DOLPHIN = vehicleData.evs.find((v) => v.slug === 'byd-dolphin');
+const PHASE3_MG4 = vehicleData.evs.find((v) => v.slug === 'mg4-electric');
+const COMPARE_PATH = 'compare/byd-dolphin-vs-toyota-yaris-ativ/index.html';
+
+test('Phase 3: the home calculator switches between EV vs ICE and EV ชน EV', () => {
+  const home = pages.get('index.html');
+  assert.match(
+    home,
+    /<div class="mode-switcher" role="radiogroup" aria-label="โหมดการเปรียบเทียบ" data-compare-switcher>/,
+    'the segmented mode control must open the calculator form',
+  );
+  assert.ok(home.includes('EV vs น้ำมัน / ไฮบริด'), 'the default mode is labelled in full');
+  assert.ok(home.includes('EV ชน EV'), 'the EV-vs-EV mode is labelled in full');
+  assert.match(
+    home,
+    /class="mode-btn is-active" role="radio" aria-checked="true" data-compare-mode="ev-ice">EV vs น้ำมัน \/ ไฮบริด</,
+    'EV vs ICE is the active default',
+  );
+  assert.match(
+    home,
+    /class="mode-btn" role="radio" aria-checked="false" data-compare-mode="ev-ev">EV ชน EV</,
+    'EV ชน EV starts unpressed',
+  );
+  assert.equal(
+    (home.match(/data-compare-mode="ev-(ice|ev)"/g) || []).length,
+    2,
+    'exactly two mode buttons',
+  );
+  /* The switcher sits above the first vehicle selector. */
+  assert.ok(
+    home.indexOf('data-compare-switcher') < home.indexOf('id="ev-select"'),
+    'the mode control comes before the car pickers',
+  );
+
+  /* A single EV-vs-ICE comparison page keeps one clean form: no dead switcher,
+     no second EV picker, no EV-vs-EV promo. */
+  const compare = pages.get(COMPARE_PATH);
+  assert.ok(!compare.includes('data-compare-switcher'), 'no mode switcher on a fixed pair');
+  assert.ok(!compare.includes('data-compare-mode='));
+  assert.ok(!compare.includes('id="ev2-select"'));
+  assert.ok(!compare.includes('id="free-ev2-ins1"'));
+});
+
+test('Phase 3: #ev2-select lists all 22 EVs and never defaults to the first car', () => {
+  const home = pages.get('index.html');
+  const select = home.match(/<select id="ev2-select"[\s\S]*?<\/select>/);
+  assert.ok(select, 'the second EV picker ships in the static HTML');
+  const options = [...select[0].matchAll(/<option value="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(options.length, vehicleData.evs.length, 'every EV is selectable as EV 2');
+  assert.equal(new Set(options).size, options.length, 'no duplicate options');
+  assert.deepEqual(
+    [...options].sort(),
+    vehicleData.evs.map((ev) => ev.slug).sort(),
+    'the option list is the whole dataset',
+  );
+
+  const first = (home.match(/<select id="ev-select"[\s\S]*?<\/select>/)[0].match(/<option value="([^"]+)" selected/) || [])[1];
+  const second = (select[0].match(/<option value="([^"]+)" selected/) || [])[1];
+  assert.equal(first, 'byd-dolphin');
+  assert.ok(second);
+  assert.notEqual(first, second, 'the default pair is two different EVs');
+  assert.equal(second, closestOtherEv(vehicleData.evs, first).slug, 'the closest-priced other EV');
+
+  /* Hidden until the buyer switches mode, and it is a plain <select>. */
+  assert.match(home, /<div class="field" data-ev2-field hidden>/);
+  assert.match(home, /<label class="label" for="ev2-select">รถ EV คันที่ 2<\/label>/);
+  assert.ok(home.includes('ระบบจะสลับให้อัตโนมัติ'), 'the self-comparison rule is explained');
+  /* Both EV-only labels and hints exist for the mode switch to rewrite. */
+  assert.ok(home.includes('data-label-ev-ev="รถ EV คันที่ 1"'));
+  assert.ok(home.includes('data-label-ev-ev="ดอกเบี้ย EV คันที่ 1 (%)"'));
+  assert.ok(home.includes('data-label-ev-ev="ดอกเบี้ย EV คันที่ 2 (%)"'));
+  assert.ok(home.includes('for="free-ev2-ins1" data-promo-ev2 hidden'));
+  assert.ok(home.includes('data-fuel-field'), 'the fuel override is scoped for hiding');
+});
+
+test('Phase 3: the PNG action joins the other three on / and every comparison page', () => {
+  for (const path of ['index.html', COMPARE_PATH]) {
+    const html = pages.get(path);
+    assert.match(
+      html,
+      /<button class="btn btn-ghost" type="button" data-save-card id="btn-save-card">บันทึกภาพสรุป \(PNG\)<\/button>/,
+      `${path} missing the PNG button`,
+    );
+    assert.equal((html.match(/id="btn-save-card"/g) || []).length, 1, `${path} has one save button`);
+    const row = html.match(/<div class="btn-row">([\s\S]*?)<\/div>/);
+    assert.ok(row, `${path} action row missing`);
+    assert.equal((row[1].match(/<button /g) || []).length, 4, `${path} row holds four actions`);
+    for (const token of ['data-share>', 'data-share-line', 'data-save-card', 'data-print']) {
+      assert.ok(row[1].includes(token), `${path} row missing ${token}`);
+    }
+  }
+});
+
+test('Phase 3: the share card is a 1080 × 1350 Canvas 2D PNG with no external image', () => {
+  assert.ok(appJs.includes('const SHARE_CARD = Object.freeze({ width: 1080, height: 1350, pad: 64 })'));
+  assert.ok(appJs.includes('async function renderShareCardCanvas(result)'));
+  assert.ok(appJs.includes('canvas.width = SHARE_CARD.width'));
+  assert.ok(appJs.includes('canvas.height = SHARE_CARD.height'));
+  assert.ok(appJs.includes("getContext('2d')"), 'a real Canvas 2D context');
+  assert.ok(appJs.includes("canvas.toBlob((value) => resolve(value), 'image/png')"));
+  assert.ok(appJs.includes("canvas.toDataURL('image/png')"), 'a data-URL fallback for old WebKit');
+  assert.ok(appJs.includes('document.fonts.ready'), 'Thai webfonts are awaited');
+  assert.ok(appJs.includes('1200'), 'the font wait is bounded, never blocking');
+  assert.ok(appJs.includes("btn.dataset.lastCardStatus = 'ok'"));
+  assert.ok(appJs.includes('btn.dataset.lastCardSize = `${SHARE_CARD.width}x${SHARE_CARD.height}`'));
+  assert.ok(appJs.includes('บันทึกภาพแล้ว ✓'), 'the button confirms the download');
+  assert.ok(
+    appJs.includes('evsolarthai-${result.ev?.slug || \'car-1\'}-vs-${result.ice?.slug || \'car-2\'}.png'),
+    'the file is named after the two cars',
+  );
+  assert.ok(appJs.includes('function initShareCard(getResult)'));
+  assert.ok(appJs.includes('initShareCard(() => lastResult)'), 'wired inside the TCO controller');
+  /* Vector + text only: an external <img> would taint the canvas and toBlob throws. */
+  assert.ok(!appJs.includes('drawImage'), 'no image may be drawn onto the card');
+  assert.ok(!/new Image\(/.test(appJs), 'no HTMLImageElement is created');
+  /* The editorial blocks, in the order they are drawn. */
+  for (const token of ['EVSolarThai', 'evsolarthai.com', 'ต้นทุนสะสมก่อนหักมูลค่าขายต่อ', 'ข้อมูลตลาดไทย 2026-12']) {
+    assert.ok(appJs.includes(token), `card missing ${token}`);
+  }
+  assert.ok(appJs.includes('CARD_TEAL') && appJs.includes('CARD_AMBER'), 'teal + amber accents');
+  assert.ok(appJs.includes('#F8FAF9') && appJs.includes('#E2E8F0'));
+});
+
+test('Phase 3: EV-vs-EV rendering never leaks fuel wording', () => {
+  const result = calcEvVsEv(PHASE3_DOLPHIN, PHASE3_MG4, {
+    annualKm: 15000,
+    years: 10,
+    paymentMode: 'loan',
+    freeEvIns1: true,
+    freeEv2Ins1: true,
+    freeWallbox: true,
+    evCashDiscount: 20000,
+  });
+  const fragments = {
+    verdict: verdictInner(result),
+    summary: compareSummary(result),
+    table: tcoTable(result),
+    assumptions: assumptionsInner(result),
+    trip: roadTripEvVsEvInner(result, { routeId: 'chiangmai' }),
+    range: rangeCard(result),
+    bar: mobileVerdictInner(result),
+    line: lineSummary(result, 'https://evsolarthai.com/'),
+  };
+  for (const [name, html] of Object.entries(fragments)) {
+    assert.ok(!html.includes('น้ำมัน'), `${name} leaked "น้ำมัน"`);
+    assert.ok(!html.includes('ไฮบริด'), `${name} leaked "ไฮบริด"`);
+    assert.ok(!html.includes('ICE'), `${name} leaked "ICE"`);
+  }
+  assert.ok(fragments.verdict.includes('BYD Dolphin'));
+  assert.ok(fragments.verdict.includes('MG4 Electric'));
+  assert.ok(fragments.verdict.includes('EV ชน EV'));
+  assert.ok(fragments.verdict.includes('hero-metrics'));
+  assert.equal((fragments.verdict.match(/class="hero-metric"/g) || []).length, 3, 'still three KPIs');
+  assert.ok(fragments.verdict.includes('วิ่งจริง &amp; ชาร์จ DC') || fragments.verdict.includes('วิ่งจริง & ชาร์จ DC'));
+  assert.ok(fragments.table.includes('EV 1') && fragments.table.includes('EV 2'));
+  assert.ok(fragments.table.includes('diff-ev') || fragments.table.includes('diff-ice') || fragments.table.includes('diff-tie'));
+  assert.ok(fragments.table.includes('ค่าไฟ ต่อปี'));
+  assert.ok(fragments.assumptions.includes('EV 1') && fragments.assumptions.includes('EV 2'));
+  assert.ok(fragments.line.startsWith('สรุปตัดสินใจ (EV ชน EV)'));
+  assert.ok(fragments.line.includes('วิ่งจริง:'));
+  assert.ok(fragments.bar.includes('ดูผลเต็ม'));
+  /* Nothing the browser re-renders may print a broken number either. */
+  for (const [name, html] of Object.entries(fragments)) {
+    assert.ok(!/NaN|undefined|Infinity/.test(html), `${name} printed a broken number`);
+  }
+});
+
+test('Phase 3: the EV-vs-EV road trip card compares both cars side by side', () => {
+  const result = calcEvVsEv(PHASE3_DOLPHIN, PHASE3_MG4, { years: 10 });
+  const html = roadTripEvVsEvInner(result, { routeId: 'chiangmai' });
+  assert.ok(html.includes('จำลองทริปออกต่างจังหวัดจริง · EV ชน EV'));
+  assert.ok(html.includes('BYD Dolphin') && html.includes('MG4 Electric'));
+  for (const label of ['จุดแวะชาร์จ DC', 'เวลาชาร์จรวม', 'ค่าไฟทริปนี้', 'วิ่งจริงต่อการชาร์จ', 'ใครได้เปรียบบนทริปนี้']) {
+    assert.ok(html.includes(label), `trip card missing ${label}`);
+  }
+  assert.ok(!html.includes('ค่าน้ำมัน'));
+  assert.equal((html.match(/data-route-btn=/g) || []).length, THAI_ROAD_TRIPS.length);
+  assert.ok(html.includes('data-trip-mode') && html.includes('data-trip-km'));
+  assert.ok(html.includes('1,400 กม. (ไป-กลับ)'));
+
+  const oneWay = roadTripEvVsEvInner(result, { routeId: 'chiangmai', roundTrip: false });
+  assert.ok(oneWay.includes('700 กม. (ขาเดียว)'));
+  const custom = roadTripEvVsEvInner(result, { routeId: 'chiangmai', customKm: 400 });
+  assert.ok(custom.includes('800 กม. (ไป-กลับ)'));
+
+  /* The card shell keeps the same id/route hooks app.js already drives. */
+  const shell = createUi(UI_CTX).roadTripCard(result, 'chiangmai');
+  assert.match(shell, /<div class="card road-trip" id="tco-roadtrip" data-route="chiangmai">/);
+  assert.ok(shell.includes('EV ชน EV'));
+});
+
+test('Phase 3: no duplicate element ids on / or a comparison page', () => {
+  for (const path of ['index.html', COMPARE_PATH]) {
+    const ids = [...pages.get(path).matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+    assert.ok(ids.length > 20, `${path} must expose its hooks`);
+    const duplicates = ids.filter((id, index) => ids.indexOf(id) !== index);
+    assert.equal(new Set(ids).size, ids.length, `${path} duplicate ids: ${duplicates.join(', ')}`);
+  }
+  const home = pages.get('index.html');
+  for (const id of ['btn-save-card', 'ev2-select', 'free-ev2-ins1', 'tco-chart-mini', 'tco-chart']) {
+    assert.equal((home.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `${id} must be unique`);
+  }
+});
+
+test('Phase 3: #ev2-select inherits the single chevron and no engine arrow', () => {
+  assert.equal(
+    (css.match(/background-image: url\("data:image\/svg\+xml/g) || []).length,
+    1,
+    'exactly one SVG chevron in the whole sheet',
+  );
+  assert.ok(css.includes('select::picker-icon'));
+  assert.ok(css.includes('select::-webkit-details-marker'));
+  assert.ok(css.includes('select::-ms-expand'));
+  assert.ok(css.includes('appearance: none !important'));
+  assert.ok(!/#ev2-select/.test(css), 'the second picker reuses the shared select rule');
+  assert.ok(!/#ev-select/.test(css), 'so does the first');
+  assert.match(pages.get('index.html'), /<select id="ev2-select" name="ev2">/);
+});
+
+test('Phase 3: Tab 2 assumptions quote both EVs instead of a fuel price', () => {
+  const result = calcEvVsEv(PHASE3_DOLPHIN, PHASE3_MG4, { years: 10, electricityRate: 6.5, freeWallbox: true });
+  const html = assumptionsInner(result);
+  assert.ok(html.includes('EV 1') && html.includes('EV 2'));
+  assert.ok(html.includes('อัตราสิ้นเปลืองที่ใช้'));
+  assert.ok(html.includes(formatNumber(PHASE3_DOLPHIN.efficiencyKwhPer100km, 1)));
+  assert.ok(html.includes(formatNumber(PHASE3_MG4.efficiencyKwhPer100km, 1)));
+  assert.ok(html.includes('฿6.50/หน่วย'), 'the typed electricity rate is quoted');
+  assert.ok(html.includes('กรอกเองในใบเสนอราคา'));
+  assert.ok(html.includes('ฟรี Wallbox + ติดตั้ง'));
+  assert.ok(!html.includes('ราคาน้ำมัน'), 'no fuel line in EV-vs-EV mode');
+  assert.ok(!html.includes('รถน้ำมัน/ไฮบริด 1,200'), 'no fuel road-tax line either');
+});
+
+test('Phase 3: the mode, the second EV and both promos persist in the URL', () => {  for (const token of [
+    "state.mode === 'ev2' ? 'ev-ev' : 'ev-ice'",
+    'calcEvVsEv(',
+    'closestOtherEv(',
+    'ensureDistinctEv2(',
+    'roadTripEvVsEvInner(',
+    'data-label-ev-ev',
+    'data-calc-mode',
+    "mode: pick.evEv ? 'ev2' : ''",
+    "ev2: pick.evEv ? pick.ice.slug : ''",
+    "fins2: pick.evEv && pick.freeEv2Ins1 ? '1' : ''",
+    'fuelField.hidden = evEv',
+    'hevBtn.hidden = true',
+    'ev2Field.hidden = !evEv',
+    'iceField.hidden = evEv',
+  ]) {
+    assert.ok(appJs.includes(token), `app.js missing ${token}`);
+  }
+  assert.ok(appJs.includes('calcEvVsEv(pick.ev, pick.ice'), 'the live renderer picks the engine');
+  assert.ok(appJs.includes('ev2InterestRate: pick.iceRate'));
+  assert.ok(appJs.includes('ev2CashDiscount: pick.overrides.iceCashDiscount'));
+});
+
+test('Phase 3: every DOM hook app.js queries is rendered by some page', () => {
+  /* The seven pages that boot a calculator — the only ones app.js wires. */
+  const calculatorPages = [
+    'index.html',
+    COMPARE_PATH,
+    'dc-charge/index.html',
+    'ev-charging-tou/index.html',
+    'used-ev/index.html',
+    'solar-roi/index.html',
+    'compare/index.html',
+  ];
+  const ids = new Set();
+  for (const path of calculatorPages) {
+    for (const match of pages.get(path).matchAll(/\sid="([^"]+)"/g)) ids.add(match[1]);
+  }
+  const queried = new Set([...appJs.matchAll(/\$\('#([a-z0-9-]+)'/gi)].map((match) => match[1]));
+  assert.ok(queried.size > 30, 'app.js really does query the calculators');
+  for (const id of queried) {
+    assert.ok(ids.has(id), `app.js queries #${id} but no calculator page renders it`);
+  }
+  /* And the mode-switcher hooks the Phase-3 code binds to. */
+  const home = pages.get('index.html');
+  for (const attr of [
+    'data-compare-switcher',
+    'data-compare-mode',
+    'data-label-ev-ev',
+    'data-label-ev-ice',
+    'data-promo-note',
+    'data-ice-field',
+    'data-ev2-field',
+    'data-fuel-field',
+    'data-save-card',
+    'data-legend-a',
+    'data-legend-b',
+  ]) {
+    assert.ok(home.includes(attr), `home missing ${attr}`);
+  }
 });
